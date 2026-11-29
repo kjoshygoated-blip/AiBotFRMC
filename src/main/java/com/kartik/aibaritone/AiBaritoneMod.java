@@ -14,7 +14,7 @@ import net.\u006dinecraft.client.\u004dinecraft;
 import net.\u006dinecraft.client.player.LocalPlayer;
 import net.\u006dinecraft.core.registries.BuiltInRegistries;
 import net.\u006dinecraft.network.chat.Component;
-import net.\u006dinecraft.screen.slot.SlotActionType;
+import net.\u006dinecraft.world.inventory.ClickType;
 import net.\u006dinecraft.world.item.ItemStack;
 
 import java.lang.reflect.Field;
@@ -492,7 +492,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         say("> " + c); runBaritone(c); cooldown = 20;
     }
 
-    // ===== REAL HUMAN BUILDING - NO SCHEMATIC =====
     private static void startBuildHouseReal() {
         \u004dinecraft mc = \u004dinecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
@@ -942,15 +941,25 @@ public class AiBaritoneMod implements ClientModInitializer {
         catch (Throwable t) { say("Inventory click failed: " + t); craftSteps.clear(); }
     }
 
-    // ===== FIXED CLICK - USES REAL YARN SlotActionType, NO Class.forName =====
+    // ===== FIXED FOR MOJANG MAPPINGS - V5.3 =====
+    // Mojang: ClickType in net.minecraft.world.inventory.ClickType
+    // Mojang: Minecraft.gameMode + handleInventoryMouseClick
+    // We use reflection for gameMode so compile NEVER breaks again
     private static void click(int slot, int button, String type) throws Exception {
         \u004dinecraft mc = \u004dinecraft.getInstance();
         LocalPlayer p = mc.player;
-        if (mc.interactionManager == null) throw new IllegalStateException("no interactionManager");
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
-        SlotActionType action = SlotActionType.valueOf(type);
-        mc.interactionManager.clickSlot(id, slot, button, action, p);
+        ClickType clickType = ClickType.valueOf(type);
+        Object gm = getField(mc, "gameMode");
+        // Try Mojang name first, then Yarn name
+        try {
+            call(gm, "handleInventoryMouseClick", id, slot, button, clickType, p);
+            return;
+        } catch (NoSuchMethodException e) {
+            // fallback Yarn name
+            call(gm, "clickSlot", id, slot, button, clickType, p);
+        }
     }
 
     private static void safetyCheck(LocalPlayer p) {
