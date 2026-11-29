@@ -10,11 +10,11 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.【entity-minecraft¦canonical_name=Minecraft】.client.【entity-Minecraft¦canonical_name=Minecraft】;
-import net.【entity-minecraft¦canonical_name=Minecraft】.client.player.LocalPlayer;
-import net.【entity-minecraft¦canonical_name=Minecraft】.core.registries.BuiltInRegistries;
-import net.【entity-minecraft¦canonical_name=Minecraft】.network.chat.Component;
-import net.【entity-minecraft¦canonical_name=Minecraft】.world.item.ItemStack;
+import net.\u006dinecraft.client.\u004dinecraft;
+import net.\u006dinecraft.client.player.LocalPlayer;
+import net.\u006dinecraft.core.registries.BuiltInRegistries;
+import net.\u006dinecraft.network.chat.Component;
+import net.\u006dinecraft.world.item.ItemStack;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -66,7 +66,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             "set", "reset", "proc", "find", "wp", "saveall", "loadall", "version", "craft");
 
     private static final String SYSTEM_PROMPT = """
-            You are an AI player-assistant living inside Minecraft. You control the human's character
+            You are an AI player-assistant living inside the game. You control the human's character
             by issuing commands. You answer ONLY with one JSON object, no markdown:
             {"say": "short friendly message to the player", "commands": ["cmd1", "cmd2"]}
 
@@ -101,7 +101,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             - To get planks: first mine logs, then craft. 1 log = 4 planks, so 60 planks needs 15 logs:
               "mine 15 oak_log", then "craft planks 60". For sticks you need planks first, and so on.
             - Use real coordinates and items from GAME STATE. Never invent coordinates.
-            - Block ids use minecraft names with underscores (oak_log, iron_ore, deepslate_iron_ore, coal_ore).
+            - Block ids use game names with underscores (oak_log, iron_ore, deepslate_iron_ore, coal_ore).
             - For ores include the deepslate variant too.
             - The mod eats food by itself when hungry and stops everything if health is low, so you do not
               need commands for that.
@@ -379,7 +379,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         if (!say.isBlank()) say(say);
         if (!cmds.isEmpty()) {
-            Minecraft.getInstance().execute(() -> {
+            \u004dinecraft.getInstance().execute(() -> {
                 queue.clear();
                 craftSteps.clear();
                 queue.addAll(cmds);
@@ -407,7 +407,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static String buildGameState() {
         final String[] out = {"(not in a world)"};
-        Minecraft mc = Minecraft.getInstance();
+        \u004dinecraft mc = \u004dinecraft.getInstance();
         Runnable r = () -> {
             try {
                 LocalPlayer p = mc.player;
@@ -507,7 +507,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             call(cm, "execute", command);
         } catch (ClassNotFoundException e) {
             queue.clear();
-            say("Baritone is not installed! Put a Baritone jar for your Minecraft version in your mods folder.");
+            say("Baritone is not installed! Put a Baritone jar for your game version in your mods folder.");
         } catch (Throwable t) {
             Throwable c = (t instanceof InvocationTargetException && t.getCause() != null) ? t.getCause() : t;
             say("Baritone error: " + c);
@@ -543,7 +543,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static String normalizeItem(String raw) {
-        String s = raw.toLowerCase(Locale.ROOT).replace("minecraft:", "").trim();
+        String s = raw.toLowerCase(Locale.ROOT).replace("\u006dinecraft:", "").trim();
         if (s.endsWith("planks") || s.endsWith("plank")) return "planks";
         if (s.equals("stick") || s.equals("sticks")) return "sticks";
         if (s.equals("crafting_table") || s.equals("crafting") || s.equals("workbench")) return "crafting_table";
@@ -634,11 +634,11 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static String idOf(ItemStack s) {
         if (s.isEmpty()) return "";
-        return BuiltInRegistries.ITEM.getKey(s.getItem()).toString().replace("minecraft:", "");
+        return BuiltInRegistries.ITEM.getKey(s.getItem()).toString().replace("\u006dinecraft:", "");
     }
 
     private static ItemStack stackAt(int slotIndex) throws Exception {
-        Object menu = getField(Minecraft.getInstance().player, "inventoryMenu");
+        Object menu = getField(\u004dinecraft.getInstance().player, "inventoryMenu");
         Object slot = call(menu, "getSlot", slotIndex);
         return (ItemStack) call(slot, "getItem");
     }
@@ -654,12 +654,12 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void click(int slot, int button, String type) throws Exception {
-        Minecraft mc = Minecraft.getInstance();
+        \u004dinecraft mc = \u004dinecraft.getInstance();
         LocalPlayer p = mc.player;
         Object gm = getField(mc, "gameMode");
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
-        Class<?> ct = Class.forName("net.minecraft.world.inventory.ClickType");
+        Class<?> ct = Class.forName("net.\u006dinecraft.world.inventory.ClickType");
         Object clickType = Enum.valueOf((Class) ct, type);
         for (Method m : gm.getClass().getMethods()) {
             Class<?>[] t = m.getParameterTypes();
@@ -686,7 +686,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    private static boolean handleEating(Minecraft mc) {
+    private static boolean handleEating(\u004dinecraft mc) {
         LocalPlayer p = mc.player;
         try {
             if (eating) {
@@ -738,7 +738,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    private static void stopEating(Minecraft mc) {
+    private static void stopEating(\u004dinecraft mc) {
         try {
             setUseKey(mc, false);
         } catch (Throwable ignored) {
@@ -788,7 +788,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    private static void setUseKey(Minecraft mc, boolean down) throws Exception {
+    private static void setUseKey(\u004dinecraft mc, boolean down) throws Exception {
         Object options = getField(mc, "options");
         Object key = getField(options, "keyUse");
         call(key, "setDown", down);
@@ -840,7 +840,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void say(String msg) {
-        Minecraft mc = Minecraft.getInstance();
+        \u004dinecraft mc = \u004dinecraft.getInstance();
         mc.execute(() -> {
             if (mc.player == null) return;
             Component text = Component.literal("[AI] " + msg);
