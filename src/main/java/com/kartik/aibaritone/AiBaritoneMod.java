@@ -136,7 +136,6 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static boolean attackMode = false;
     private static String attackTarget = "";
     private static int attackTicks = 0;
-    private static int buildStep = 0;
 
     private static final class Recipe {
         final int out;
@@ -148,20 +147,22 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    private static final Map<String, Recipe> RECIPES = Map.of(
-            "planks", new Recipe(4, new int[]{1}, false, "log"),
-            "sticks", new Recipe(4, new int[]{1, 3}, false, "planks", "planks"),
-            "crafting_table", new Recipe(1, new int[]{1, 2, 3, 4}, false, "planks", "planks", "planks", "planks"),
-            "torch", new Recipe(4, new int[]{1, 3}, false, "coal", "stick"),
-            "wooden_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"),
-            "wooden_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"),
-            "wooden_sword", new Recipe(1, new int[]{2, 5, 8}, true, "planks", "planks", "stick"),
-            "wooden_shovel", new Recipe(1, new int[]{2, 5, 8}, true, "planks", "stick", "stick"),
-            "stone_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"),
-            "stone_sword", new Recipe(1, new int[]{2, 5, 8}, true, "cobblestone", "cobblestone", "stick"),
-            "stone_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"),
-            "furnace", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone"),
-            "chest", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "planks", "planks", "planks", "planks", "planks", "planks", "planks", "planks"));
+    private static final Map<String, Recipe> RECIPES = new HashMap<>();
+    static {
+        RECIPES.put("planks", new Recipe(4, new int[]{1}, false, "log"));
+        RECIPES.put("sticks", new Recipe(4, new int[]{1, 3}, false, "planks", "planks"));
+        RECIPES.put("crafting_table", new Recipe(1, new int[]{1, 2, 3, 4}, false, "planks", "planks", "planks", "planks"));
+        RECIPES.put("torch", new Recipe(4, new int[]{1, 3}, false, "coal", "stick"));
+        RECIPES.put("wooden_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"));
+        RECIPES.put("wooden_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"));
+        RECIPES.put("wooden_sword", new Recipe(1, new int[]{2, 5, 8}, true, "planks", "planks", "stick"));
+        RECIPES.put("wooden_shovel", new Recipe(1, new int[]{2, 5, 8}, true, "planks", "stick", "stick"));
+        RECIPES.put("stone_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"));
+        RECIPES.put("stone_sword", new Recipe(1, new int[]{2, 5, 8}, true, "cobblestone", "cobblestone", "stick"));
+        RECIPES.put("stone_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"));
+        RECIPES.put("furnace", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone"));
+        RECIPES.put("chest", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "planks", "planks", "planks", "planks", "planks", "planks", "planks", "planks"));
+    }
 
     private static final String[] FOOD = {
             "golden_carrot", "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_salmon",
@@ -404,9 +405,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             say("Attack mode ON! Hunting " + (attackTarget.isEmpty() ? "nearest mob" : attackTarget));
             cooldown = 0; return;
         }
-        if (head.equals("collect")) {
-            runBaritone("follow players"); cooldown = 20; return;
-        }
+        if (head.equals("collect")) { runBaritone("follow players"); cooldown = 20; return; }
         if (head.equals("place")) {
             String block = parts.length > 1 ? parts[1] : "torch";
             placeBlock(block); cooldown = 20; return;
@@ -513,13 +512,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 ItemStack s = p.getInventory().getItem(i);
                 if (!s.isEmpty() && idOf(s).contains(block)) { selectSlot(p, i); break; }
             }
-            Object gm = getField(mc, "gameMode");
-            for (Method m : gm.getClass().getMethods()) {
-                if (m.getName().equals("useItemOn") && m.getParameterCount() >= 2) {
-                    say("Placing " + block + " - look at ground and it will place!");
-                    break;
-                }
-            }
+            say("Placing " + block + " - look at ground and it will place!");
             setUseKey(mc, true);
             craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
             say("Placed " + block + "!");
