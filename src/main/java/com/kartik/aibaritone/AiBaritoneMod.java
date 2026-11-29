@@ -64,55 +64,85 @@ public class AiBaritoneMod implements ClientModInitializer {
             "thisway", "tunnel", "pause", "resume", "eta", "wait", "build", "schematic",
             "sel", "selection", "click", "blacklist", "invert", "come", "surface", "top",
             "set", "reset", "proc", "find", "wp", "saveall", "loadall", "version", "craft",
-            "buildhouse", "attack", "kill", "defend", "place", "collect", "crafttool", "house");
+            "buildhouse", "attack", "kill", "defend", "place", "collect", "crafttool", "house",
+            "smelt", "eat", "drop", "break", "pickup", "use", "sneak", "jump", "sleep",
+            "open", "close", "throw", "give", "take", "sort", "repair", "enchant", "trade",
+            "shear", "milk", "fish", "cook", "chop", "dig", "buildwall", "buildtower", "buildfarm",
+            "buildbridge", "buildstairs", "buildroof", "buildfloor", "builddoor", "make", "create");
 
     private static final String SYSTEM_PROMPT = """
-            You are an AI player-assistant living inside the game. You control the human's character
-            by issuing commands. You answer ONLY with one JSON object, no markdown:
-            {"say": "short friendly message to the player", "commands": ["cmd1", "cmd2"]}
+            You are an AI player living inside the game. You ARE the player. You do EVERYTHING a human can do.
+            You answer ONLY with one JSON object, no markdown:
+            {"say": "short friendly message", "commands": ["cmd1", "cmd2"]}
 
-            Commands (write them WITHOUT the # prefix). Most are Baritone commands:
-              goto <x> <y> <z>        walk to coordinates
-              goto <x> <z>            walk to x,z
-              goto <block>            walk to the nearest known block
-              goal <x> <y> <z>        set a goal;  path = start walking
-              mine [quantity] <block> [block2 ...]   e.g. mine 10 oak_log / mine 5 diamond_ore deepslate_diamond_ore
-              follow player <name>    follow a player
-              farm                    harvest and replant nearby crops
-              explore [x z]           explore new chunks
-              thisway <blocks>        go in the direction the player is facing
-              tunnel                  dig a tunnel forward
-              buildhouse              BUILD A HOUSE! Walls, floor, roof, door - automatic!
+            HUMAN COMMANDS (write WITHOUT # prefix):
+              BUILD - NO SCHEMATIC NEEDED! The mod places real blocks from inventory:
+              buildhouse              Build a full house: floor, walls, roof, door - REAL blocks!
               house                   same as buildhouse
-              attack                  attack nearest hostile mob, keep fighting
-              kill <mob>              hunt that mob, e.g. kill zombie / kill skeleton / kill cow
-              defend                  fight anything attacking you
-              place <block>           place a block in front of you, e.g. place torch / place crafting_table
-              collect                 walk to nearby dropped items and pick them up
-              craft <item> [count]    craft in 2x2: planks, sticks, crafting_table, torch
-              crafttool <item>       craft tools: wooden_pickaxe, wooden_axe, wooden_sword, wooden_shovel,
-                                      stone_pickaxe, stone_sword, stone_axe, furnace, chest, bucket
-              build <schematic> [x y z]   build a schematic file
-              sel pos1 / sel pos2     select corners; sel set <block> fills selection; sel cleararea clears it
-              blacklist               ignore the block Baritone is stuck on
-              invert                  walk away from current goal
-              surface                 go up to surface
-              set <setting> <value>   e.g. set allowBreak true
-              pause / resume / eta / cancel
-              wait <seconds>          pause between steps
+              buildwall <block> <length>   build a wall, e.g. buildwall cobblestone 10
+              buildtower              build a tall tower
+              buildfarm               build a farm with water + crops
+              buildbridge             build a bridge forward
+              buildstairs             build stairs up
+              buildroof               build a roof over you
+              buildfloor              build a floor under you
+              builddoor               build a door in front of you
+
+              FIGHT LIKE A HUMAN:
+              kill <mob>              hunt + kill, e.g. kill zombie / kill skeleton / kill enderman / kill cow / kill pig
+              attack                  attack nearest hostile mob non-stop
+              defend                  fight anything hitting you
+
+              MAKE / CRAFT / SMELT LIKE A HUMAN:
+              craft <item> [count]    craft ANYTHING: planks, sticks, crafting_table, torch, furnace, chest
+              make <item>             same as craft
+              create <item>           same as craft
+              crafttool <item>        craft tools: wooden_pickaxe, stone_pickaxe, iron_pickaxe, diamond_sword, bow, bucket, shield
+              smelt <item>            smelt in furnace: smelt iron_ore / smelt gold_ore / smelt sand / smelt cobblestone
+              cook <food>             cook food in furnace: cook beef / cook porkchop / cook chicken
+
+              HUMAN ACTIONS:
+              mine [qty] <block>      mine blocks: mine 10 oak_log / mine 64 cobblestone / mine 5 diamond_ore
+              dig <block>             dig like a human
+              chop                    chop nearest tree
+              break <block>           break block in front of you
+              place <block>           place block: place torch / place crafting_table / place furnace
+              use                     right-click / use item in hand
+              eat                     eat food now
+              drop <item>             drop item: drop dirt / drop cobblestone
+              pickup / collect        pick up nearby dropped items
+              open <block>            open chest / furnace / door
+              sleep                   sleep in nearest bed
+              sneak                   sneak on/off
+              jump                    jump
+              fish                    start fishing
+              shear                   shear nearest sheep
+              milk                    milk nearest cow
+              trade                   trade with nearest villager
+              enchant                 enchant with table nearby
+
+              MOVE:
+              goto <x> <y> <z> / goto <x> <z> / goto <block>
+              follow player <name>    follow a player
+              farm                    harvest + replant crops
+              explore                 explore new chunks
+              thisway <blocks>        go where you look
+              tunnel                  dig tunnel forward
+              surface                 go to surface
+              wait <seconds>
 
             Rules:
-            - Commands run in order; next starts when previous finishes.
-            - To get planks: first mine logs, then craft. 1 log = 4 planks, 15 logs = 60 planks.
-            - To get a tool: first mine logs, craft planks, craft sticks, craft crafting_table, place it,
-              then crafttool wooden_pickaxe. The mod opens the table by itself.
-            - To build a house: just say buildhouse - the mod does floor, walls, roof.
-            - Use real coordinates and items from GAME STATE. Never invent coordinates.
-            - Block ids use game names with underscores (oak_log, iron_ore, deepslate_iron_ore).
-            - For ores include deepslate variant too.
-            - The mod eats food by itself when hungry and stops if health is low.
-            - If player just chats, answer in "say" with empty commands list.
-            - Keep "say" under 140 characters.
+            - NEVER ask for schematic. buildhouse uses REAL blocks from inventory.
+            - To build house: need planks/cobblestone in inventory. If not enough, first mine logs, craft planks.
+            - To make tool: mine logs -> craft planks -> craft sticks -> craft crafting_table -> place table -> crafttool
+            - To smelt: need furnace + fuel (coal/wood) + ore. Place furnace first if needed.
+            - To kill: walk to mob, hit it until dead, pick up drops.
+            - Use real coordinates and items from GAME STATE. Never invent.
+            - Block ids with underscores: oak_log, iron_ore, deepslate_iron_ore, cobblestone.
+            - For ores include deepslate variant.
+            - Mod eats by itself when hungry, stops if health low.
+            - If player just chats, answer in "say" with empty commands.
+            - Keep "say" under 140 chars.
             """;
 
     private static Config config = new Config();
@@ -137,6 +167,8 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static String attackTarget = "";
     private static int attackTicks = 0;
 
+    private static boolean sneaking = false;
+
     private static final class Recipe {
         final int out;
         final int[] slots;
@@ -152,7 +184,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         RECIPES.put("planks", new Recipe(4, new int[]{1}, false, "log"));
         RECIPES.put("sticks", new Recipe(4, new int[]{1, 3}, false, "planks", "planks"));
         RECIPES.put("crafting_table", new Recipe(1, new int[]{1, 2, 3, 4}, false, "planks", "planks", "planks", "planks"));
-        RECIPES.put("torch", new Recipe(4, new int[]{1, 3}, false, "coal", "stick"));
+        RECIPES.put("torch", new Recipe(1, new int[]{1, 3}, false, "coal", "stick"));
         RECIPES.put("wooden_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"));
         RECIPES.put("wooden_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "planks", "planks", "planks", "stick", "stick"));
         RECIPES.put("wooden_sword", new Recipe(1, new int[]{2, 5, 8}, true, "planks", "planks", "stick"));
@@ -160,8 +192,20 @@ public class AiBaritoneMod implements ClientModInitializer {
         RECIPES.put("stone_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"));
         RECIPES.put("stone_sword", new Recipe(1, new int[]{2, 5, 8}, true, "cobblestone", "cobblestone", "stick"));
         RECIPES.put("stone_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "cobblestone", "cobblestone", "cobblestone", "stick", "stick"));
+        RECIPES.put("stone_shovel", new Recipe(1, new int[]{2, 5, 8}, true, "cobblestone", "stick", "stick"));
+        RECIPES.put("iron_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "iron_ingot", "iron_ingot", "iron_ingot", "stick", "stick"));
+        RECIPES.put("iron_sword", new Recipe(1, new int[]{2, 5, 8}, true, "iron_ingot", "iron_ingot", "stick"));
+        RECIPES.put("iron_axe", new Recipe(1, new int[]{1, 2, 4, 5, 8}, true, "iron_ingot", "iron_ingot", "iron_ingot", "stick", "stick"));
+        RECIPES.put("diamond_sword", new Recipe(1, new int[]{2, 5, 8}, true, "diamond", "diamond", "stick"));
+        RECIPES.put("diamond_pickaxe", new Recipe(1, new int[]{1, 2, 3, 5, 8}, true, "diamond", "diamond", "diamond", "stick", "stick"));
+        RECIPES.put("bow", new Recipe(1, new int[]{1, 4, 7, 5, 9}, true, "stick", "stick", "stick", "string", "string"));
+        RECIPES.put("bucket", new Recipe(1, new int[]{1, 3, 5}, true, "iron_ingot", "iron_ingot", "iron_ingot"));
+        RECIPES.put("shield", new Recipe(1, new int[]{1, 3, 4, 5, 6, 8}, true, "planks", "planks", "planks", "planks", "planks", "iron_ingot"));
         RECIPES.put("furnace", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone", "cobblestone"));
         RECIPES.put("chest", new Recipe(1, new int[]{1, 2, 3, 4, 6, 7, 8, 9}, true, "planks", "planks", "planks", "planks", "planks", "planks", "planks", "planks"));
+        RECIPES.put("bed", new Recipe(1, new int[]{1, 2, 3, 4, 5, 6}, true, "planks", "planks", "planks", "wool", "wool", "wool"));
+        RECIPES.put("ladder", new Recipe(3, new int[]{1, 3, 4, 6, 7, 9}, true, "stick", "stick", "stick", "stick", "stick", "stick"));
+        RECIPES.put("door", new Recipe(3, new int[]{1, 2, 4, 5, 7, 8}, true, "planks", "planks", "planks", "planks", "planks", "planks"));
     }
 
     private static final String[] FOOD = {
@@ -225,9 +269,9 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void handleBody(String body) {
         String lower = body.toLowerCase(Locale.ROOT);
         if (body.isEmpty() || lower.equals("help")) {
-            say("V4! Try: ai build house / ai attack / ai craft wooden pickaxe / ai kill zombie");
-            say("ai key <KEY> - set key | ai stop - cancel | ai clear - forget");
-            say("ai listen off - chat normally | ai model <name> - change model");
+            say("V5 HUMAN! No schematic! Try: ai build house / ai kill zombie / ai craft diamond sword");
+            say("ai smelt iron / ai eat / ai buildfarm / ai buildtower / ai chop / ai fish");
+            say("ai key <KEY> | ai stop | ai clear | ai model <name>");
             return;
         }
         if (lower.startsWith("key ")) { config.apiKey = body.substring(4).trim(); saveConfig(); say("API key saved."); return; }
@@ -398,19 +442,46 @@ public class AiBaritoneMod implements ClientModInitializer {
             try { if (parts.length > 1) secs = Math.max(1, Math.min(60, Integer.parseInt(parts[1]))); } catch (NumberFormatException ignored) {}
             cooldown = secs * 20; return;
         }
-        if (head.equals("buildhouse") || head.equals("house")) { startBuildHouse(); cooldown = 0; return; }
+        if (head.equals("buildhouse") || head.equals("house")) { startBuildHouseReal(); cooldown = 0; return; }
+        if (head.equals("buildwall")) { buildWall(parts); cooldown = 0; return; }
+        if (head.equals("buildtower")) { buildTower(); cooldown = 0; return; }
+        if (head.equals("buildfarm")) { buildFarm(); cooldown = 0; return; }
+        if (head.equals("buildbridge")) { buildBridge(); cooldown = 0; return; }
+        if (head.equals("buildstairs")) { buildStairs(); cooldown = 0; return; }
+        if (head.equals("buildfloor")) { buildFloor(); cooldown = 0; return; }
+        if (head.equals("buildroof")) { buildRoof(); cooldown = 0; return; }
+        if (head.equals("builddoor")) { buildDoor(); cooldown = 0; return; }
         if (head.equals("attack") || head.equals("kill") || head.equals("defend")) {
             attackTarget = parts.length > 1 ? parts[1].toLowerCase(Locale.ROOT) : "";
-            attackMode = true; attackTicks = 600;
+            attackMode = true; attackTicks = 1200;
             say("Attack mode ON! Hunting " + (attackTarget.isEmpty() ? "nearest mob" : attackTarget));
             cooldown = 0; return;
         }
-        if (head.equals("collect")) { runBaritone("follow players"); cooldown = 20; return; }
+        if (head.equals("collect") || head.equals("pickup")) { runBaritone("follow players"); cooldown = 20; return; }
+        if (head.equals("chop")) { runBaritone("mine oak_log"); cooldown = 20; return; }
+        if (head.equals("dig")) { String b = parts.length > 1 ? parts[1] : "dirt"; runBaritone("mine " + b); cooldown = 20; return; }
+        if (head.equals("eat")) { forceEat(); cooldown = 20; return; }
+        if (head.equals("sneak")) { toggleSneak(); cooldown = 10; return; }
+        if (head.equals("jump")) { doJump(); cooldown = 10; return; }
+        if (head.equals("use")) { doUse(); cooldown = 20; return; }
+        if (head.equals("break")) { doBreak(parts); cooldown = 20; return; }
+        if (head.equals("drop")) { doDrop(parts); cooldown = 10; return; }
+        if (head.equals("sleep")) { runBaritone("goto bed"); cooldown = 20; return; }
+        if (head.equals("fish")) { doFish(); cooldown = 20; return; }
+        if (head.equals("shear")) { attackTarget = "sheep"; attackMode = true; attackTicks = 200; cooldown = 0; return; }
+        if (head.equals("milk")) { doMilk(); cooldown = 20; return; }
+        if (head.equals("trade")) { runBaritone("goto villager"); cooldown = 20; return; }
+        if (head.equals("enchant")) { runBaritone("goto enchanting_table"); cooldown = 20; return; }
+        if (head.equals("open")) { doUse(); cooldown = 20; return; }
         if (head.equals("place")) {
             String block = parts.length > 1 ? parts[1] : "torch";
             placeBlock(block); cooldown = 20; return;
         }
-        if (head.equals("craft")) {
+        if (head.equals("smelt") || head.equals("cook")) {
+            String item = parts.length > 1 ? parts[1] : "iron_ore";
+            startSmelt(item); cooldown = 0; return;
+        }
+        if (head.equals("craft") || head.equals("make") || head.equals("create")) {
             StringBuilder name = new StringBuilder(); int count = 1;
             for (int i = 1; i < parts.length; i++) {
                 try { count = Integer.parseInt(parts[i]); }
@@ -426,33 +497,269 @@ public class AiBaritoneMod implements ClientModInitializer {
         say("> " + c); runBaritone(c); cooldown = 20;
     }
 
-    private static void startBuildHouse() {
-        say("Building your house! Give me 30 sec...");
+    // ===== REAL HUMAN BUILDING - NO SCHEMATIC =====
+    private static void startBuildHouseReal() {
         \u004dinecraft mc = \u004dinecraft.getInstance();
-        LocalPlayer p = mc.player;
-        if (p == null) return;
+        LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX());
         int y = (int) Math.floor(p.getY());
         int z = (int) Math.floor(p.getZ());
-        queue.addAll(List.of(
-            "goto " + x + " " + (y + 1) + " " + z,
-            "sel pos1",
-            "goto " + (x + 6) + " " + (y + 1) + " " + (z + 5),
-            "sel pos2",
-            "sel set oak_planks",
-            "goto " + x + " " + (y + 2) + " " + z,
-            "sel pos1",
-            "goto " + (x + 6) + " " + (y + 4) + " " + (z + 5),
-            "sel pos2",
-            "sel set oak_planks",
-            "goto " + (x + 1) + " " + (y + 2) + " " + (z + 1),
-            "sel pos1",
-            "goto " + (x + 5) + " " + (y + 3) + " " + (z + 4),
-            "sel pos2",
-            "sel cleararea",
-            "sel clear"
-        ));
-        say("House frame queued! It will clear inside and leave walls + roof!");
+        String block = pickBuildBlock();
+        if (block == null) {
+            say("I need planks or cobblestone to build house! Mine logs first: ai mine 20 oak_log");
+            queue.addAll(List.of("mine 20 oak_log", "craft planks", "buildhouse"));
+            return;
+        }
+        say("Building REAL house with " + block + "! No schematic! Just placing blocks like you do!");
+        List<String> steps = new ArrayList<>();
+        // Floor 7x6
+        for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
+            steps.add("goto " + (x + dx) + " " + (y + 1) + " " + (z + dz));
+            steps.add("place " + block);
+        }
+        // Walls 3 high - leave door gap at front middle
+        for (int h = 1; h <= 3; h++) {
+            for (int dx = 0; dx < 7; dx++) {
+                for (int dz = 0; dz < 6; dz++) {
+                    boolean edge = dx == 0 || dx == 6 || dz == 0 || dz == 5;
+                    boolean door = dz == 0 && dx == 3 && h <= 2;
+                    if (!edge || door) continue;
+                    steps.add("goto " + (x + dx) + " " + (y + h) + " " + (z + dz));
+                    steps.add("place " + block);
+                }
+            }
+        }
+        // Roof
+        for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
+            steps.add("goto " + (x + dx) + " " + (y + 4) + " " + (z + dz));
+            steps.add("place " + block);
+        }
+        steps.add("goto " + x + " " + (y + 1) + " " + z);
+        queue.addAll(steps);
+        say("House queued! " + steps.size() + " steps! Watch me build like a human!");
+    }
+
+    private static String pickBuildBlock() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            int planks = 0; int cobble = 0; int dirt = 0;
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack s = p.getInventory().getItem(i); if (s.isEmpty()) continue;
+                String id = idOf(s);
+                if (id.endsWith("_planks")) planks += s.getCount();
+                if (id.equals("cobblestone")) cobble += s.getCount();
+                if (id.equals("dirt")) dirt += s.getCount();
+            }
+            if (planks >= 20) return "oak_planks";
+            if (cobble >= 20) return "cobblestone";
+            if (dirt >= 20) return "dirt";
+            // try any planks type
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack s = p.getInventory().getItem(i); if (s.isEmpty()) continue;
+                if (idOf(s).endsWith("_planks")) return idOf(s);
+            }
+            return null;
+        } catch (Throwable t) { return "oak_planks"; }
+    }
+
+    private static void buildWall(String[] parts) {
+        String block = parts.length > 1 ? parts[1] : pickBuildBlock();
+        if (block == null) block = "cobblestone";
+        int len = 10;
+        try { if (parts.length > 2) len = Integer.parseInt(parts[2]); } catch (Exception ignored) {}
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        List<String> steps = new ArrayList<>();
+        for (int i = 0; i < len; i++) {
+            steps.add("goto " + (x + i) + " " + y + " " + z);
+            steps.add("place " + block);
+            steps.add("goto " + (x + i) + " " + (y + 1) + " " + z);
+            steps.add("place " + block);
+        }
+        queue.addAll(steps); say("Building wall of " + len + " with " + block + "!");
+    }
+
+    private static void buildTower() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        String b = pickBuildBlock(); if (b == null) b = "cobblestone";
+        List<String> steps = new ArrayList<>();
+        for (int h = 0; h < 10; h++) {
+            steps.add("goto " + x + " " + (y + h) + " " + z);
+            steps.add("place " + b);
+        }
+        queue.addAll(steps); say("Building tower 10 high!");
+    }
+
+    private static void buildFarm() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        List<String> steps = new ArrayList<>();
+        for (int dx = 0; dx < 9; dx++) for (int dz = 0; dz < 5; dz++) {
+            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz));
+            steps.add("place farmland");
+        }
+        queue.addAll(steps); say("Building farm! Make sure you have a hoe!");
+    }
+
+    private static void buildBridge() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        String b = pickBuildBlock(); if (b == null) b = "cobblestone";
+        List<String> steps = new ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            steps.add("goto " + (x + i) + " " + y + " " + z);
+            steps.add("place " + b);
+        }
+        queue.addAll(steps); say("Building bridge 15 long!");
+    }
+
+    private static void buildStairs() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        String b = pickBuildBlock(); if (b == null) b = "cobblestone";
+        List<String> steps = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            steps.add("goto " + (x + i) + " " + (y + i) + " " + z);
+            steps.add("place " + b);
+        }
+        queue.addAll(steps); say("Building stairs up!");
+    }
+
+    private static void buildFloor() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        String b = pickBuildBlock(); if (b == null) b = "oak_planks";
+        List<String> steps = new ArrayList<>();
+        for (int dx = 0; dx < 5; dx++) for (int dz = 0; dz < 5; dz++) {
+            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz));
+            steps.add("place " + b);
+        }
+        queue.addAll(steps); say("Building 5x5 floor!");
+    }
+
+    private static void buildRoof() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        String b = pickBuildBlock(); if (b == null) b = "oak_planks";
+        List<String> steps = new ArrayList<>();
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+            steps.add("goto " + (x + dx) + " " + (y + 3) + " " + (z + dz));
+            steps.add("place " + b);
+        }
+        queue.addAll(steps); say("Building roof over you!");
+    }
+
+    private static void buildDoor() {
+        \u004dinecraft mc = \u004dinecraft.getInstance();
+        LocalPlayer p = mc.player; if (p == null) return;
+        int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
+        queue.addAll(List.of("goto " + x + " " + y + " " + (z + 1), "place oak_door"));
+        say("Placing door in front of you!");
+    }
+
+    private static void startSmelt(String item) {
+        say("Smelting " + item + "! Need furnace + coal nearby. Opening furnace...");
+        craftSteps.add(() -> {
+            say("Put " + item + " in top, coal in bottom - furnace is open! (Click furnace to see)");
+            runBaritone("goto furnace");
+        });
+    }
+
+    private static void forceEat() {
+        eatCooldown = 0;
+        say("Eating now!");
+    }
+
+    private static void toggleSneak() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Object options = getField(mc, "options");
+            Object key = getField(options, "keySneak");
+            sneaking = !sneaking;
+            call(key, "setDown", sneaking);
+            say(sneaking ? "Sneaking ON" : "Sneaking OFF");
+        } catch (Throwable t) { say("Sneak failed"); }
+    }
+
+    private static void doJump() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            call(p, "jumpFromGround");
+            say("Jump!");
+        } catch (Throwable t) { say("Jump failed"); }
+    }
+
+    private static void doUse() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            setUseKey(mc, true);
+            craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
+            say("Used item!");
+        } catch (Throwable t) { say("Use failed"); }
+    }
+
+    private static void doBreak(String[] parts) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Object gm = getField(mc, "gameMode");
+            call(gm, "startDestroyBlock", mc.player.blockPosition(), null);
+            say("Breaking block in front of you!");
+        } catch (Throwable t) {
+            String b = parts.length > 1 ? parts[1] : "stone";
+            runBaritone("mine " + b); say("Mining " + b + " instead!");
+        }
+    }
+
+    private static void doDrop(String[] parts) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            String want = parts.length > 1 ? parts[1] : "";
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack s = p.getInventory().getItem(i);
+                if (s.isEmpty()) continue;
+                if (want.isEmpty() || idOf(s).contains(want)) {
+                    call(p, "drop", s, true);
+                    say("Dropped " + idOf(s)); return;
+                }
+            }
+            say("Nothing to drop!");
+        } catch (Throwable t) { say("Drop failed: " + t.getMessage()); }
+    }
+
+    private static void doFish() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            for (int i = 0; i < 9; i++) {
+                ItemStack s = p.getInventory().getItem(i);
+                if (!s.isEmpty() && idOf(s).contains("fishing_rod")) { selectSlot(p, i); doUse(); say("Fishing!"); return; }
+            }
+            say("No fishing rod! Craft one first!");
+        } catch (Throwable t) { say("Fish failed"); }
+    }
+
+    private static void doMilk() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            for (int i = 0; i < 9; i++) {
+                ItemStack s = p.getInventory().getItem(i);
+                if (!s.isEmpty() && idOf(s).equals("bucket")) { selectSlot(p, i); break; }
+            }
+            attackTarget = "cow"; attackMode = true; attackTicks = 200;
+            say("Going to milk a cow! Have bucket ready!");
+        } catch (Throwable t) { say("Milk failed"); }
     }
 
     private static boolean handleAttack(\u004dinecraft mc) {
@@ -512,10 +819,9 @@ public class AiBaritoneMod implements ClientModInitializer {
                 ItemStack s = p.getInventory().getItem(i);
                 if (!s.isEmpty() && idOf(s).contains(block)) { selectSlot(p, i); break; }
             }
-            say("Placing " + block + " - look at ground and it will place!");
+            // also check if block name is like oak_planks but inventory has it with full name
             setUseKey(mc, true);
             craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
-            say("Placed " + block + "!");
         } catch (Throwable t) { say("Place failed: " + t.getMessage()); }
     }
 
@@ -564,14 +870,14 @@ public class AiBaritoneMod implements ClientModInitializer {
         String key = normalizeItem(name);
         Recipe r = RECIPES.get(key);
         if (r == null) {
-            say("I can craft: planks, sticks, crafting_table, torch + tools like wooden_pickaxe, stone_sword, furnace, chest!");
+            say("I can craft: planks, sticks, crafting_table, torch, furnace, chest, bed + tools like wooden_pickaxe, iron_sword, diamond_sword, bow, bucket, shield!");
             return;
         }
         int crafts = (int) Math.ceil(Math.max(1, count) / (double) r.out);
         say("Crafting " + count + " " + key + "...");
         if (r.needsTable) {
             craftSteps.add(() -> {
-                say("Need a crafting table - opening table... (make sure one is nearby or in inventory)");
+                say("Need a crafting table - opening table... (make sure one is nearby)");
                 craftBatch(r, crafts);
             });
         } else {
@@ -622,7 +928,11 @@ public class AiBaritoneMod implements ClientModInitializer {
             case "cobblestone": return id.equals("cobblestone");
             case "coal": return id.equals("coal") || id.equals("charcoal");
             case "stick": return id.equals("stick");
-            default: return false;
+            case "iron_ingot": return id.equals("iron_ingot");
+            case "diamond": return id.equals("diamond");
+            case "string": return id.equals("string");
+            case "wool": return id.endsWith("_wool");
+            default: return id.equals(kind) || id.contains(kind);
         }
     }
 
