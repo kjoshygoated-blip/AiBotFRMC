@@ -439,8 +439,18 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void say(String msg) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
-            if (mc.player != null) {
-                mc.player.displayClientMessage(Component.literal("§b[AI] §f" + msg), false);
+            if (mc.player == null) return;
+            Component text = Component.literal("§b[AI] §f" + msg);
+            try {
+                call(mc.player, "sendSystemMessage", text);
+            } catch (Throwable t) {
+                try {
+                    Object gui = Minecraft.class.getField("gui").get(mc);
+                    Object chat = call(gui, "getChat");
+                    call(chat, "addMessage", text);
+                } catch (Throwable t2) {
+                    System.out.println("[AI] " + msg);
+                }
             }
         });
     }
