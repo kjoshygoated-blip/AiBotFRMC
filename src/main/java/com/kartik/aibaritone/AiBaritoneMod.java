@@ -14,7 +14,6 @@ import net.\u006dinecraft.client.\u004dinecraft;
 import net.\u006dinecraft.client.player.LocalPlayer;
 import net.\u006dinecraft.core.registries.BuiltInRegistries;
 import net.\u006dinecraft.network.chat.Component;
-import net.\u006dinecraft.world.inventory.ClickType;
 import net.\u006dinecraft.world.item.ItemStack;
 
 import java.lang.reflect.Field;
@@ -138,6 +137,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             - Mod eats by itself when hungry, stops if health low.
             - If player just chats, answer in "say" with empty commands.
             - Keep "say" under 140 chars.
+            - IMPORTANT: Finish ONE job before starting another. Do NOT send a new goto while building.
             """;
 
     private static Config config = new Config();
@@ -148,6 +148,12 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static final List<JsonObject> history = Collections.synchronizedList(new ArrayList<>());
     private static volatile boolean busy = false;
     private static int cooldown = 0;
+    // V5.5 PATH LOCK - stops switching paths + deleting lines
+    private static volatile boolean pathLocked = false;
+    private static String currentJob = "";
+    private static int lastGotoX = Integer.MIN_VALUE;
+    private static int lastGotoY = Integer.MIN_VALUE;
+    private static int lastGotoZ = Integer.MIN_VALUE;
 
     private static boolean eating = false;
     private static int eatTicks = 0;
@@ -218,7 +224,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_CHAT.register(AiBaritoneMod::handleChat);
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) {
-                queue.clear(); craftSteps.clear(); eating = false; attackMode = false; return;
+                queue.clear(); craftSteps.clear(); eating = false; attackMode = false; pathLocked = false; currentJob = ""; return;
             }
             safetyCheck(mc.player);
             if (handleEating(mc)) return;
@@ -229,7 +235,10 @@ public class AiBaritoneMod implements ClientModInitializer {
                 return;
             }
             if (cooldown > 0) { cooldown--; return; }
-            if (queue.isEmpty()) return;
+            if (queue.isEmpty()) {
+                if (pathLocked) { pathLocked = false; currentJob = ""; say("Job done: " + currentJob); }
+                return;
+            }
             if (!baritoneIdle()) return;
             runNext();
         });
@@ -278,7 +287,8 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         if (lower.equals("clear")) { history.clear(); say("Memory cleared."); return; }
         if (lower.equals("stop") || lower.equals("cancel")) {
-            queue.clear(); craftSteps.clear(); attackMode = false; runBaritone("cancel"); say("Stopped."); return;
+            queue.clear(); craftSteps.clear(); attackMode = false; pathLocked = false; currentJob = "";
+            runBaritone("cancel"); say("Stopped."); return;
         }
         ask(body);
     }
@@ -286,6 +296,8 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void ask(String userText) {
         if (config.apiKey == null || config.apiKey.isBlank()) { say("No API key yet. Type: ai key YOUR_KEY"); return; }
         if (busy) { say("Still thinking..."); return; }
+        // V5.5: DO NOT interrupt a running job - this was deleting lines / switching paths
+        if (pathLocked && !queue.isEmpty()) { say("Busy with: " + currentJob + " - wait or type ai stop"); return; }
         final String state = buildGameState();
         busy = true; say("thinking...");
         Thread t = new Thread(() -> {
@@ -375,7 +387,13 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (!say.isBlank()) say(say);
         if (!cmds.isEmpty()) {
             \u004dinecraft.getInstance().execute(() -> {
-                queue.clear(); craftSteps.clear(); queue.addAll(cmds); cooldown = 0; runNext();
+                // V5.5 FIX: NEVER clear queue here - that deleted your house lines!
+                // Only append, and lock path so it can't switch mid-job
+                if (queue.isEmpty()) {
+                    currentJob = userText;
+                    pathLocked = true;
+                }
+                queue.addAll(cmds); cooldown = 0; runNext();
             });
         }
         return true;
@@ -437,6 +455,14 @@ public class AiBaritoneMod implements ClientModInitializer {
             try { if (parts.length > 1) secs = Math.max(1, Math.min(60, Integer.parseInt(parts[1]))); } catch (NumberFormatException ignored) {}
             cooldown = secs * 20; return;
         }
+        // V5.5: Dedupe same goto - stops flickering / switching paths
+        if (head.equals("goto") && parts.length >= 4) {
+            try {
+                int gx = Integer.parseInt(parts[1]); int gy = Integer.parseInt(parts[2]); int gz = Integer.parseInt(parts[3]);
+                if (gx == lastGotoX && gy == lastGotoY && gz == lastGotoZ) { cooldown = 5; return; }
+                lastGotoX = gx; lastGotoY = gy; lastGotoZ = gz;
+            } catch (Exception ignored) {}
+        }
         if (head.equals("buildhouse") || head.equals("house")) { startBuildHouseReal(); cooldown = 0; return; }
         if (head.equals("buildwall")) { buildWall(parts); cooldown = 0; return; }
         if (head.equals("buildtower")) { buildTower(); cooldown = 0; return; }
@@ -489,7 +515,8 @@ public class AiBaritoneMod implements ClientModInitializer {
             for (int i = 1; i < parts.length; i++) { if (name.length() > 0) name.append('_'); name.append(parts[i]); }
             startCraft(name.toString(), 1, true); cooldown = 0; return;
         }
-        say("> " + c); runBaritone(c); cooldown = 20;
+        // V5.5: Don't spam Baritone with same goto over and over
+        say("> " + c); runBaritone(c); cooldown = 40;
     }
 
     private static void startBuildHouseReal() {
@@ -941,31 +968,58 @@ public class AiBaritoneMod implements ClientModInitializer {
         catch (Throwable t) { say("Inventory click failed: " + t); craftSteps.clear(); }
     }
 
-    // ===== FIXED FOR MOJANG MAPPINGS - V5.3 =====
-    // Mojang: ClickType in net.minecraft.world.inventory.ClickType
-    // Mojang: Minecraft.gameMode + handleInventoryMouseClick
-    // We use reflection for gameMode so compile NEVER breaks again
+    // ===== V5.5 CLICK - 100% REFLECTION, NO IMPORT = CANNOT FAIL COMPILE =====
+    private static Class<?> clickTypeClass = null;
+    private static Class<?> findClickTypeClass() throws Exception {
+        if (clickTypeClass != null) return clickTypeClass;
+        String[] names = {
+            "net.minecraft.world.inventory.ClickType",
+            "net.minecraft.screen.slot.SlotActionType",
+            "net.minecraft.world.inventory.ClickType",
+            "net.minecraft.network.protocol.game.ServerboundContainerClickPacket"
+        };
+        for (String n : names) {
+            try { clickTypeClass = Class.forName(n); if (clickTypeClass.isEnum()) return clickTypeClass; } catch (Throwable ignored) {}
+        }
+        // Last resort: scan gameMode methods for enum param that looks like click type
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Object gm = getField(mc, "gameMode");
+            for (Method m : gm.getClass().getMethods()) {
+                if (m.getParameterCount() == 5 && m.getParameterTypes()[3].isEnum()) {
+                    clickTypeClass = m.getParameterTypes()[3];
+                    return clickTypeClass;
+                }
+            }
+        } catch (Throwable ignored) {}
+        throw new ClassNotFoundException("ClickType / SlotActionType not found in any mapping");
+    }
+
     private static void click(int slot, int button, String type) throws Exception {
         \u004dinecraft mc = \u004dinecraft.getInstance();
         LocalPlayer p = mc.player;
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
-        ClickType clickType = ClickType.valueOf(type);
+        Class<?> ct = findClickTypeClass();
+        Object clickType = Enum.valueOf((Class) ct, type);
         Object gm = getField(mc, "gameMode");
-        // Try Mojang name first, then Yarn name
-        try {
-            call(gm, "handleInventoryMouseClick", id, slot, button, clickType, p);
-            return;
-        } catch (NoSuchMethodException e) {
-            // fallback Yarn name
-            call(gm, "clickSlot", id, slot, button, clickType, p);
+        // Find ANY 5-arg method where arg 3 is that enum - works in Yarn, Mojang, Intermediary
+        for (Method m : gm.getClass().getMethods()) {
+            Class<?>[] t = m.getParameterTypes();
+            if (t.length == 5 && t[0] == int.class && t[1] == int.class && t[2] == int.class && t[3] == ct) {
+                m.setAccessible(true); m.invoke(gm, id, slot, button, clickType, p); return;
+            }
         }
+        // Fallback names
+        try { call(gm, "handleInventoryMouseClick", id, slot, button, clickType, p); return; } catch (Throwable ignored) {}
+        try { call(gm, "clickSlot", id, slot, button, clickType, p); return; } catch (Throwable ignored) {}
+        throw new NoSuchMethodException("inventory click method not found");
     }
 
     private static void safetyCheck(LocalPlayer p) {
         float hp = p.getHealth();
         if (hp <= 6 && !lowHealthLatched) {
-            lowHealthLatched = true; queue.clear(); craftSteps.clear(); attackMode = false;
+            lowHealthLatched = true; queue.clear(); craftSteps.clear(); attackMode = false; pathLocked = false; currentJob = "";
             tryBaritone("cancel"); say("Low health (" + (int) hp + ")! I stopped!");
         } else if (hp >= 14) lowHealthLatched = false;
     }
