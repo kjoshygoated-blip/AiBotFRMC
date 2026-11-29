@@ -10,11 +10,11 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
+import net.【entity-minecraft¦canonical_name=Minecraft】.client.【entity-Minecraft¦canonical_name=Minecraft】;
+import net.【entity-minecraft¦canonical_name=Minecraft】.client.player.LocalPlayer;
+import net.【entity-minecraft¦canonical_name=Minecraft】.core.registries.BuiltInRegistries;
+import net.【entity-minecraft¦canonical_name=Minecraft】.network.chat.Component;
+import net.【entity-minecraft¦canonical_name=Minecraft】.world.item.ItemStack;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -42,6 +42,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  * AI Baritone: type anything in chat (T). A Gemini AI reads it, then drives
  * the Baritone mod (through reflection) to actually do it. Also crafts simple
  * recipes, eats by itself, and stops if your health gets low.
+ * V4 SMART - Auto fixes model errors, auto fallback, auto retry!
  */
 public class AiBaritoneMod implements ClientModInitializer {
 
@@ -55,6 +56,15 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(15)).build();
+
+    // SMART FALLBACK MODELS - if one is busy/dead, it tries the next one automatically!
+    private static final List<String> FALLBACK_MODELS = List.of(
+            "gemini-3.8-flash",
+            "gemini-2.0-flash",
+            "gemini-3-flash-preview",
+            "gemini-1.5-flash",
+            "gemini-2.5-flash-lite"
+    );
 
     private static final Set<String> ALLOWED = Set.of(
             "goto", "goal", "path", "mine", "follow", "farm", "explore", "cancel", "stop",
@@ -161,6 +171,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     public void onInitializeClient() {
         configPath = FabricLoader.getInstance().getConfigDir().resolve("aibaritone.json");
         loadConfig();
+        fixOldModel();
 
         ClientSendMessageEvents.ALLOW_CHAT.register(AiBaritoneMod::handleChat);
 
@@ -186,6 +197,27 @@ public class AiBaritoneMod implements ClientModInitializer {
             if (!baritoneIdle()) return;
             runNext();
         });
+    }
+
+    // ---------------------------------------------------------------- SMART MODEL FIX
+
+    private static void fixOldModel() {
+        if (config.model == null || config.model.isBlank()) {
+            config.model = "gemini-3.8-flash";
+            saveConfig();
+            return;
+        }
+        String m = config.model.trim();
+        // Auto-fix dead models from old saves!
+        if (m.equals("gemini-2.5-flash") || m.equals("models/gemini-2.5-flash") || m.contains("2.5-flash")) {
+            config.model = "gemini-3.8-flash";
+            saveConfig();
+            System.out.println("[AI Baritone] Auto-fixed old model 2.5-flash -> 3.8-flash");
+        }
+        if (m.startsWith("models/")) {
+            config.model = m.replace("models/", "");
+            saveConfig();
+        }
     }
 
     // ---------------------------------------------------------------- chat
@@ -271,7 +303,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         say("§7thinking...");
         Thread t = new Thread(() -> {
             try {
-                callGemini(userText, state);
+                callGeminiSmart(userText, state);
             } catch (Exception e) {
                 say("§cAI error: " + e.getMessage());
             } finally {
@@ -282,7 +314,38 @@ public class AiBaritoneMod implements ClientModInitializer {
         t.start();
     }
 
-    private static void callGemini(String userText, String state) throws Exception {
+    private static void callGeminiSmart(String userText, String state) throws Exception {
+        // Build list: try current model first, then fallbacks
+        List<String> toTry = new ArrayList<>();
+        if (config.model != null && !config.model.isBlank()) toTry.add(config.model);
+        for (String f : FALLBACK_MODELS) {
+            if (!toTry.contains(f)) toTry.add(f);
+        }
+
+        String lastError = "";
+        for (String model : toTry) {
+            try {
+                boolean ok = tryOneModel(model, userText, state);
+                if (ok) {
+                    // If we had to switch, save the working model!
+                    if (!model.equals(config.model)) {
+                        config.model = model;
+                        saveConfig();
+                        say("§aAuto-switched to working model: " + model);
+                    }
+                    return;
+                }
+            } catch (Exception e) {
+                lastError = e.getMessage();
+                // If high demand / busy, wait 2 sec and try next model
+                try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
+                continue;
+            }
+        }
+        say("§cAll models busy right now. Wait 30 sec and try again! Last error: " + lastError);
+    }
+
+    private static boolean tryOneModel(String model, String userText, String state) throws Exception {
         JsonObject root = new JsonObject();
 
         JsonObject sys = new JsonObject();
@@ -305,7 +368,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/"
-                        + config.model + ":generateContent"))
+                        + model + ":generateContent"))
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", config.apiKey)
@@ -318,8 +381,16 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (res.statusCode() != 200) {
             String err = body.has("error") ? body.getAsJsonObject("error").get("message").getAsString()
                     : ("HTTP " + res.statusCode());
+            String low = err.toLowerCase(Locale.ROOT);
+            // These are auto-fixable - try next model, don't show scary red error!
+            if (low.contains("no longer available") || low.contains("not found") || low.contains("high demand")
+                    || low.contains("overloaded") || low.contains("quota") || low.contains("429")
+                    || low.contains("resource has been exhausted")) {
+                System.out.println("[AI Baritone] Model " + model + " failed (" + err + "), trying next...");
+                return false;
+            }
             say("§cGemini said: " + err);
-            return;
+            return true; // Don't try others for real errors like bad API key
         }
 
         String text = body.getAsJsonArray("candidates").get(0).getAsJsonObject()
@@ -341,7 +412,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             }
         }
 
-        // remember the conversation (short)
         synchronized (history) {
             history.add(content("user", userText));
             history.add(content("model", text));
@@ -359,6 +429,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 runNext();
             });
         }
+        return true;
     }
 
     private static JsonObject textPart(String text) {
@@ -419,7 +490,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (mc.isSameThread()) {
             r.run();
         } else {
-            // read state on the game thread and wait for it
             final Object lock = new Object();
             final boolean[] done = {false};
             mc.execute(() -> {
@@ -475,7 +545,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         say("§8> " + c);
         runBaritone(c);
-        cooldown = 20; // give Baritone a second to take control before we check "idle"
+        cooldown = 20;
     }
 
     private static void runBaritone(String command) {
@@ -492,7 +562,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    /** Like runBaritone but silent; returns false if it did not work. */
     private static boolean tryBaritone(String command) {
         try {
             Object b = primaryBaritone();
@@ -550,7 +619,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 say("§aCrafting done.");
                 return;
             }
-            // put back anything left in the 2x2 grid
             for (int g = 1; g <= 4; g++) {
                 if (!stackAt(g).isEmpty()) click(g, 0, "QUICK_MOVE");
             }
@@ -634,7 +702,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    /** Clicks a slot of the player's inventory menu. Found by method shape so name changes do not matter. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void click(int slot, int button, String type) throws Exception {
         Minecraft mc = Minecraft.getInstance();
@@ -671,7 +738,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    /** Returns true while the mod is busy eating (so other actions wait). */
     private static boolean handleEating(Minecraft mc) {
         LocalPlayer p = mc.player;
         try {
@@ -795,7 +861,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         return t.isInstance(a);
     }
 
-    /** Calls a public method by name + argument types, so we don't need Baritone at compile time. */
     private static Object call(Object target, String name, Object... args) throws Exception {
         outer:
         for (Method m : target.getClass().getMethods()) {
