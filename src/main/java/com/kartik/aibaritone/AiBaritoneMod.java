@@ -649,7 +649,9 @@ public class AiBaritoneMod implements ClientModInitializer {
         Object gm = getField(mc, "gameMode");
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
-        Class<?> ct = Class.forName("net.\u006dinecraft.world.inventory.ClickType");
+        Class<?> ct;
+        try { ct = Class.forName("net.\u006dinecraft.screen.slot.SlotActionType"); }
+        catch (ClassNotFoundException e) { ct = Class.forName("net.\u006dinecraft.world.inventory.ClickType"); }
         Object clickType = Enum.valueOf((Class) ct, type);
         for (Method m : gm.getClass().getMethods()) {
             Class<?>[] t = m.getParameterTypes();
