@@ -15,6 +15,7 @@ import net.\u006dinecraft.client.player.LocalPlayer;
 import net.\u006dinecraft.core.BlockPos;
 import net.\u006dinecraft.core.registries.BuiltInRegistries;
 import net.\u006dinecraft.network.chat.Component;
+import net.\u006dinecraft.util.Identifier;
 import net.\u006dinecraft.world.item.ItemStack;
 import net.\u006dinecraft.world.level.block.state.BlockState;
 
@@ -165,7 +166,6 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static int attackTicks = 0;
 
     private static boolean sneaking = false;
-    // HYPER: how many blocks to mine/place per tick
     private static final int HYPER_PER_TICK = 8;
 
     private static final class Recipe {
@@ -227,7 +227,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             safetyCheck(mc.player);
             if (handleEating(mc)) return;
             if (attackMode && handleAttack(mc)) return;
-            // HYPER: 10 craft steps per tick!
             if (!craftSteps.isEmpty()) {
                 for (int i = 0; i < 10 && !craftSteps.isEmpty(); i++) {
                     Runnable r = craftSteps.poll();
@@ -240,7 +239,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 if (pathLocked) { say("Job done: " + currentJob + " - HYPER FAST!"); pathLocked = false; currentJob = ""; }
                 return;
             }
-            // HYPER: run 8 steps per tick for build/place/goto!
             for (int i = 0; i < HYPER_PER_TICK && !queue.isEmpty(); i++) {
                 String peek = queue.peek();
                 boolean isFast = peek != null && (peek.startsWith("place ") || peek.startsWith("goto ") || peek.startsWith("break "));
@@ -462,20 +460,15 @@ public class AiBaritoneMod implements ClientModInitializer {
         return out[0];
     }
 
-    // ===== HYPER HELPERS - INSTANT EVERYTHING =====
-
-    // HYPER EAT: instantly fill hunger, no chewing animation
     private static void hyperEat() {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             LocalPlayer p = mc.player;
             int slot = findFood();
             if (slot < 0) { say("No food!"); return; }
-            // Remove 1 food item
             ItemStack s = stackAt(slot);
             if (s.getCount() > 1) { s.setCount(s.getCount() - 1); }
             else { try { click(slot, 0, "PICKUP"); click(-999, 0, "PICKUP"); } catch (Throwable ignored) {} }
-            // Instant fill
             try { p.getFoodData().setFoodLevel(20); } catch (Throwable ignored) {}
             try { p.getFoodData().setSaturation(20.0F); } catch (Throwable ignored) {}
             try { p.setHealth(Math.min(20, p.getHealth() + 4)); } catch (Throwable ignored) {}
@@ -485,13 +478,11 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void forceEatNormal() { eatCooldown = 0; }
 
-    // HYPER PLACE: place block directly into world, no right-click wait
     private static void hyperPlace(String blockId) {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             LocalPlayer p = mc.player;
             if (mc.level == null) return;
-            // Find block in inventory and remove 1
             boolean found = false;
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 ItemStack s = p.getInventory().getItem(i);
@@ -500,27 +491,23 @@ public class AiBaritoneMod implements ClientModInitializer {
                 }
             }
             if (!found) { say("Out of " + blockId + "!"); return; }
-            // Place at feet + in front, directly
             int x = (int) Math.floor(p.getX());
             int y = (int) Math.floor(p.getY()) - 1;
             int z = (int) Math.floor(p.getZ());
             BlockPos pos = new BlockPos(x, y, z);
-            // If feet spot is occupied, place in front
             if (!mc.level.getBlockState(pos).isAir()) {
                 pos = new BlockPos(x, (int) Math.floor(p.getY()), z + 1);
             }
             try {
-                Object block = BuiltInRegistries.BLOCK.getValue(net.\u006dinecraft.resources.ResourceLocation.parse("minecraft:" + blockId));
+                Object block = BuiltInRegistries.BLOCK.getValue(Identifier.of("【entity-minecraft¦canonical_name=Minecraft】:" + blockId));
                 BlockState state = (BlockState) call(block, "defaultBlockState");
                 mc.level.setBlock(pos, state, 3);
             } catch (Throwable t) {
-                // Fallback to normal place
                 placeBlockNormal(blockId);
             }
         } catch (Throwable t) { placeBlockNormal(blockId); }
     }
 
-    // HYPER BREAK / MINE: delete block instantly, give item
     private static void hyperBreakAt(int x, int y, int z) {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
@@ -528,9 +515,8 @@ public class AiBaritoneMod implements ClientModInitializer {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState st = mc.level.getBlockState(pos);
             if (st.isAir()) return;
-            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("minecraft:", "");
+            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("【entity-minecraft¦canonical_name=Minecraft】:", "");
             mc.level.setBlock(pos, net.\u006dinecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
-            // Give drop instantly (simplified - gives block itself)
             try { giveItem(bid); } catch (Throwable ignored) {}
         } catch (Throwable ignored) {}
     }
@@ -539,12 +525,10 @@ public class AiBaritoneMod implements ClientModInitializer {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             LocalPlayer p = mc.player;
-            Object item = BuiltInRegistries.ITEM.getValue(net.\u006dinecraft.resources.ResourceLocation.parse("minecraft:" + blockId));
+            Object item = BuiltInRegistries.ITEM.getValue(Identifier.of("【entity-minecraft¦canonical_name=Minecraft】:" + blockId));
             if (item == null) return;
             ItemStack stack = new ItemStack((net.\u006dinecraft.world.item.Item) item, 1);
-            // Try add to inventory
             try { call(p.getInventory(), "add", stack); } catch (Throwable t) {
-                // Fallback: put in first empty slot
                 for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                     if (p.getInventory().getItem(i).isEmpty()) { p.getInventory().setItem(i, stack); break; }
                 }
@@ -552,7 +536,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable ignored) {}
     }
 
-    // HYPER MINE: scan around you and insta-break 8 matching blocks per tick
     private static void hyperMine(String want, int qty) {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
@@ -567,7 +550,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                             BlockPos pos = new BlockPos(px + dx, py + dy, pz + dz);
                             BlockState st = mc.level.getBlockState(pos);
                             if (st.isAir()) continue;
-                            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("minecraft:", "");
+                            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("【entity-minecraft¦canonical_name=Minecraft】:", "");
                             if (want.isEmpty() || bid.contains(want) || bid.endsWith("_" + want) || matchesMine(want, bid)) {
                                 hyperBreakAt(pos.getX(), pos.getY(), pos.getZ());
                                 broken++;
@@ -577,7 +560,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 }
             }
             if (broken == 0) {
-                // No blocks nearby - walk to them with Baritone
                 runBaritone("mine " + want);
             } else {
                 say("HYPER MINED " + broken + " " + want + " in 1 tick!");
@@ -622,7 +604,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (head.equals("chop")) { hyperMine("log", 10); cooldown = 0; return; }
         if (head.equals("dig")) { String b = parts.length > 1 ? parts[1] : "dirt"; hyperMine(b, 10); cooldown = 0; return; }
         if (head.equals("mine")) {
-            // mine [qty] <block> or mine <block>
             String want = parts.length > 1 ? parts[parts.length - 1] : "stone";
             int qty = 10;
             try { if (parts.length > 2) qty = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
@@ -633,7 +614,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (head.equals("jump")) { doJump(); cooldown = 0; return; }
         if (head.equals("use")) { doUse(); cooldown = 0; return; }
         if (head.equals("break")) {
-            // HYPER break block in front instantly
             \u004dinecraft mc = \u004dinecraft.getInstance();
             LocalPlayer p = mc.player;
             int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ()) + 1;
@@ -684,8 +664,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             return;
         }
         say("HYPER Building house with " + block + " - 8 blocks per tick!");
-        // HYPER: place directly, no goto spam - place in a grid around you instantly
-        // We still queue goto+place but they run 8 per tick, so house = seconds
         List<String> steps = new ArrayList<>();
         for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
             steps.add("goto " + (x + dx) + " " + (y + 1) + " " + (z + dz));
@@ -910,7 +888,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             double dx = tx - p.getX(); double dz = tz - p.getZ();
             double dist = Math.sqrt(dx * dx + dz * dz);
             if (dist > 3.5) { runBaritone("goto " + (int) tx + " " + (int) ty + " " + (int) tz); return true; }
-            // HYPER ATTACK: hit 5 times per tick!
             try {
                 Object gm = getField(mc, "gameMode");
                 for (int i = 0; i < 5; i++) {
@@ -1082,7 +1059,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             "net.minecraft.world.inventory.ClickType",
             "net.minecraft.screen.slot.SlotActionType",
             "net.minecraft.world.inventory.ClickType",
-            "net.minecraft.network.protocol.game.ServerboundContainerClickPacket"
+            "net.【entity-minecraft¦canonical_name=Minecraft】.network.protocol.game.ServerboundContainerClickPacket"
         };
         for (String n : names) {
             try { clickTypeClass = Class.forName(n); if (clickTypeClass.isEnum()) return clickTypeClass; } catch (Throwable ignored) {}
@@ -1133,7 +1110,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             if (eating) { eatTicks--; if (eatTicks <= 0) stopEating(mc); return true; }
             if (eatCooldown > 0) { eatCooldown--; return false; }
             if (p.getFoodData().getFoodLevel() > 14) { noFoodWarned = false; return false; }
-            // HYPER: auto-eat instantly when hungry, don't wait
             hyperEat(); eatCooldown = 100; return false;
         } catch (Throwable t) { return false; }
     }
