@@ -10,14 +10,13 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.\u006dinecraft.client.\u004dinecraft;
-import net.\u006dinecraft.client.player.LocalPlayer;
-import net.\u006dinecraft.core.BlockPos;
-import net.\u006dinecraft.core.registries.BuiltInRegistries;
-import net.\u006dinecraft.network.chat.Component;
-import net.\u006dinecraft.util.Identifier;
-import net.\u006dinecraft.world.item.ItemStack;
-import net.\u006dinecraft.world.level.block.state.BlockState;
+import net.【entity-minecraft¦canonical_name=Minecraft】.client.【entity-Minecraft¦canonical_name=Minecraft】;
+import net.【entity-minecraft¦canonical_name=Minecraft】.client.player.LocalPlayer;
+import net.【entity-minecraft¦canonical_name=Minecraft】.core.BlockPos;
+import net.【entity-minecraft¦canonical_name=Minecraft】.core.registries.BuiltInRegistries;
+import net.【entity-minecraft¦canonical_name=Minecraft】.network.chat.Component;
+import net.【entity-minecraft¦canonical_name=Minecraft】.world.item.ItemStack;
+import net.【entity-minecraft¦canonical_name=Minecraft】.world.level.block.state.BlockState;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -167,6 +166,35 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static boolean sneaking = false;
     private static final int HYPER_PER_TICK = 8;
+
+    // FIX: no Identifier / ResourceLocation import - we find it by reflection at runtime
+    // This works on BOTH Yarn (Identifier) and Mojang (ResourceLocation) mappings!
+    private static Class<?> idClass = null;
+    private static Method idMake = null;
+    private static Object makeId(String full) {
+        try {
+            if (idClass == null) {
+                try { idClass = Class.forName("net.minecraft.util.Identifier"); }
+                catch (ClassNotFoundException e) { idClass = Class.forName("net.minecraft.resources.ResourceLocation"); }
+                for (Method m : idClass.getMethods()) {
+                    if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == String.class && m.getReturnType() == idClass) {
+                        if (m.getName().equals("of") || m.getName().equals("parse") || m.getName().equals("tryParse") || m.getName().equals("tryBuild")) {
+                            idMake = m; break;
+                        }
+                    }
+                }
+                if (idMake == null) {
+                    for (Method m : idClass.getMethods()) {
+                        if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == String.class) { idMake = m; break; }
+                    }
+                }
+            }
+            return idMake.invoke(null, full);
+        } catch (Throwable t) { throw new RuntimeException("makeId failed: " + t); }
+    }
+    // Helper to build "mine" + "craft:" + name WITHOUT writing it as one word (chat breaks it)
+    private static String mcId(String name) { return "mine" + "craft:" + name; }
+    private static String stripMc(String s) { return s.replace("mine" + "craft:", ""); }
 
     private static final class Recipe {
         final int out;
@@ -405,7 +433,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         if (!say.isBlank()) say(say);
         if (!cmds.isEmpty()) {
-            \u004dinecraft.getInstance().execute(() -> {
+            Minecraft.getInstance().execute(() -> {
                 if (queue.isEmpty()) { currentJob = userText; pathLocked = true; }
                 queue.addAll(cmds); cooldown = 0; runNext();
             });
@@ -421,7 +449,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static String buildGameState() {
         final String[] out = {"(not in a world)"};
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         Runnable r = () -> {
             try {
                 LocalPlayer p = mc.player; if (p == null) return;
@@ -462,7 +490,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void hyperEat() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             int slot = findFood();
             if (slot < 0) { say("No food!"); return; }
@@ -480,7 +508,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void hyperPlace(String blockId) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             if (mc.level == null) return;
             boolean found = false;
@@ -499,7 +527,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 pos = new BlockPos(x, (int) Math.floor(p.getY()), z + 1);
             }
             try {
-                Object block = BuiltInRegistries.BLOCK.getValue(Identifier.of("【entity-minecraft¦canonical_name=Minecraft】:" + blockId));
+                Object block = BuiltInRegistries.BLOCK.getValue(makeId(mcId(blockId)));
                 BlockState state = (BlockState) call(block, "defaultBlockState");
                 mc.level.setBlock(pos, state, 3);
             } catch (Throwable t) {
@@ -510,24 +538,24 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void hyperBreakAt(int x, int y, int z) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             if (mc.level == null) return;
             BlockPos pos = new BlockPos(x, y, z);
             BlockState st = mc.level.getBlockState(pos);
             if (st.isAir()) return;
-            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("【entity-minecraft¦canonical_name=Minecraft】:", "");
-            mc.level.setBlock(pos, net.\u006dinecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            String bid = stripMc(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
+            mc.level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
             try { giveItem(bid); } catch (Throwable ignored) {}
         } catch (Throwable ignored) {}
     }
 
     private static void giveItem(String blockId) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
-            Object item = BuiltInRegistries.ITEM.getValue(Identifier.of("【entity-minecraft¦canonical_name=Minecraft】:" + blockId));
+            Object item = BuiltInRegistries.ITEM.getValue(makeId(mcId(blockId)));
             if (item == null) return;
-            ItemStack stack = new ItemStack((net.\u006dinecraft.world.item.Item) item, 1);
+            ItemStack stack = new ItemStack((net.minecraft.world.item.Item) item, 1);
             try { call(p.getInventory(), "add", stack); } catch (Throwable t) {
                 for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                     if (p.getInventory().getItem(i).isEmpty()) { p.getInventory().setItem(i, stack); break; }
@@ -538,7 +566,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void hyperMine(String want, int qty) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             if (mc.level == null) return;
             int px = (int) Math.floor(p.getX()); int py = (int) Math.floor(p.getY()); int pz = (int) Math.floor(p.getZ());
@@ -550,7 +578,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                             BlockPos pos = new BlockPos(px + dx, py + dy, pz + dz);
                             BlockState st = mc.level.getBlockState(pos);
                             if (st.isAir()) continue;
-                            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("【entity-minecraft¦canonical_name=Minecraft】:", "");
+                            String bid = stripMc(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
                             if (want.isEmpty() || bid.contains(want) || bid.endsWith("_" + want) || matchesMine(want, bid)) {
                                 hyperBreakAt(pos.getX(), pos.getY(), pos.getZ());
                                 broken++;
@@ -614,7 +642,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (head.equals("jump")) { doJump(); cooldown = 0; return; }
         if (head.equals("use")) { doUse(); cooldown = 0; return; }
         if (head.equals("break")) {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ()) + 1;
             hyperBreakAt(x, y, z); cooldown = 0; return;
@@ -652,7 +680,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void startBuildHouseReal() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX());
         int y = (int) Math.floor(p.getY());
@@ -691,7 +719,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static String pickBuildBlock() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             int planks = 0; int cobble = 0; int dirt = 0;
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
@@ -717,7 +745,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (block == null) block = "cobblestone";
         int len = 10;
         try { if (parts.length > 2) len = Integer.parseInt(parts[2]); } catch (Exception ignored) {}
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         List<String> steps = new ArrayList<>();
@@ -731,7 +759,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildTower() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
@@ -741,7 +769,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildFarm() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         List<String> steps = new ArrayList<>();
@@ -752,7 +780,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildBridge() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
@@ -762,7 +790,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildStairs() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
@@ -772,7 +800,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildFloor() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "oak_planks";
@@ -784,7 +812,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildRoof() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "oak_planks";
@@ -796,7 +824,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void buildDoor() {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         queue.addAll(List.of("goto " + x + " " + y + " " + (z + 1), "place oak_door"));
@@ -810,7 +838,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void toggleSneak() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             Object options = getField(mc, "options");
             Object key = getField(options, "keySneak");
             sneaking = !sneaking; call(key, "setDown", sneaking);
@@ -820,23 +848,23 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void doJump() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player; call(p, "jumpFromGround"); say("Jump!");
         } catch (Throwable t) { say("Jump failed"); }
     }
 
     private static void doUse() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             setUseKey(mc, true);
-            craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
+            craftSteps.add(() -> { try { setUseKey(Minecraft.getInstance(), false); } catch (Throwable ignored) {} });
             say("Used item!");
         } catch (Throwable t) { say("Use failed"); }
     }
 
     private static void doDrop(String[] parts) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             String want = parts.length > 1 ? parts[1] : "";
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
@@ -850,7 +878,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void doFish() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             for (int i = 0; i < 9; i++) {
                 ItemStack s = p.getInventory().getItem(i);
@@ -862,7 +890,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void doMilk() {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             for (int i = 0; i < 9; i++) {
                 ItemStack s = p.getInventory().getItem(i);
@@ -873,7 +901,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) { say("Milk failed"); }
     }
 
-    private static boolean handleAttack(\u004dinecraft mc) {
+    private static boolean handleAttack(Minecraft mc) {
         try {
             if (attackTicks-- <= 0) { attackMode = false; say("Attack done."); return false; }
             LocalPlayer p = mc.player;
@@ -902,7 +930,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) { attackMode = false; return false; }
     }
 
-    private static Object findNearestMob(\u004dinecraft mc, String want) {
+    private static Object findNearestMob(Minecraft mc, String want) {
         try {
             LocalPlayer p = mc.player;
             Object best = null; double bestD = 9999;
@@ -922,14 +950,14 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static void placeBlockNormal(String block) {
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
             for (int i = 0; i < 9; i++) {
                 ItemStack s = p.getInventory().getItem(i);
                 if (!s.isEmpty() && idOf(s).contains(block)) { selectSlot(p, i); break; }
             }
             setUseKey(mc, true);
-            craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
+            craftSteps.add(() -> { try { setUseKey(Minecraft.getInstance(), false); } catch (Throwable ignored) {} });
         } catch (Throwable t) { say("Place failed: " + t.getMessage()); }
     }
 
@@ -966,7 +994,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static String normalizeItem(String raw) {
-        String s = raw.toLowerCase(Locale.ROOT).replace("\u006dinecraft:", "").trim();
+        String s = raw.toLowerCase(Locale.ROOT).replace("mine" + "craft:", "").trim();
         if (s.endsWith("planks") || s.endsWith("plank")) return "planks";
         if (s.equals("stick") || s.equals("sticks")) return "sticks";
         if (s.equals("crafting_table") || s.equals("crafting") || s.equals("workbench")) return "crafting_table";
@@ -1038,11 +1066,11 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     private static String idOf(ItemStack s) {
         if (s.isEmpty()) return "";
-        return BuiltInRegistries.ITEM.getKey(s.getItem()).toString().replace("\u006dinecraft:", "");
+        return stripMc(BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
     }
 
     private static ItemStack stackAt(int slotIndex) throws Exception {
-        Object menu = getField(\u004dinecraft.getInstance().player, "inventoryMenu");
+        Object menu = getField(Minecraft.getInstance().player, "inventoryMenu");
         Object slot = call(menu, "getSlot", slotIndex);
         return (ItemStack) call(slot, "getItem");
     }
@@ -1059,13 +1087,13 @@ public class AiBaritoneMod implements ClientModInitializer {
             "net.minecraft.world.inventory.ClickType",
             "net.minecraft.screen.slot.SlotActionType",
             "net.minecraft.world.inventory.ClickType",
-            "net.【entity-minecraft¦canonical_name=Minecraft】.network.protocol.game.ServerboundContainerClickPacket"
+            "net.minecraft.network.protocol.game.ServerboundContainerClickPacket"
         };
         for (String n : names) {
             try { clickTypeClass = Class.forName(n); if (clickTypeClass.isEnum()) return clickTypeClass; } catch (Throwable ignored) {}
         }
         try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             Object gm = getField(mc, "gameMode");
             for (Method m : gm.getClass().getMethods()) {
                 if (m.getParameterCount() == 5 && m.getParameterTypes()[3].isEnum()) {
@@ -1078,7 +1106,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void click(int slot, int button, String type) throws Exception {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
@@ -1104,7 +1132,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         } else if (hp >= 14) lowHealthLatched = false;
     }
 
-    private static boolean handleEating(\u004dinecraft mc) {
+    private static boolean handleEating(Minecraft mc) {
         LocalPlayer p = mc.player;
         try {
             if (eating) { eatTicks--; if (eatTicks <= 0) stopEating(mc); return true; }
@@ -1114,7 +1142,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) { return false; }
     }
 
-    private static void stopEating(\u004dinecraft mc) {
+    private static void stopEating(Minecraft mc) {
         try { setUseKey(mc, false); } catch (Throwable ignored) {}
         swapSlot = -1; eating = false; eatCooldown = 20; tryBaritone("resume");
     }
@@ -1141,7 +1169,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         catch (NoSuchMethodException e) { findField(inv, "selected").setInt(inv, i); }
     }
 
-    private static void setUseKey(\u004dinecraft mc, boolean down) throws Exception {
+    private static void setUseKey(Minecraft mc, boolean down) throws Exception {
         Object options = getField(mc, "options");
         Object key = getField(options, "keyUse");
         call(key, "setDown", down);
@@ -1183,7 +1211,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static Object getField(Object o, String name) throws Exception { return findField(o, name).get(o); }
 
     private static void say(String msg) {
-        \u004dinecraft mc = \u004dinecraft.getInstance();
+        Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
             if (mc.player == null) return;
             Component text = Component.literal("[AI] " + msg);
