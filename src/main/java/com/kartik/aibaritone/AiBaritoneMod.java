@@ -47,7 +47,7 @@ public class AiBaritoneMod implements ClientModInitializer {
 
     static class Config {
         String apiKey = "";
-        String model = "gemini-2.5-flash";
+        String model = "gemini-3.8-flash";
         String name = "ai";
         boolean listenAll = true;
     }
