@@ -16,6 +16,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URI;
@@ -28,8 +29,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -37,7 +40,8 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 
 /**
  * AI Baritone: type anything in chat (T). A Gemini AI reads it, then drives
- * the Baritone mod (through reflection) to actually do it.
+ * the Baritone mod (through reflection) to actually do it. Also crafts simple
+ * recipes, eats by itself, and stops if your health gets low.
  */
 public class AiBaritoneMod implements ClientModInitializer {
 
@@ -56,15 +60,14 @@ public class AiBaritoneMod implements ClientModInitializer {
             "goto", "goal", "path", "mine", "follow", "farm", "explore", "cancel", "stop",
             "thisway", "tunnel", "pause", "resume", "eta", "wait", "build", "schematic",
             "sel", "selection", "click", "blacklist", "invert", "come", "surface", "top",
-            "set", "reset", "proc", "find", "wp", "saveall", "loadall", "version");
+            "set", "reset", "proc", "find", "wp", "saveall", "loadall", "version", "craft");
 
     private static final String SYSTEM_PROMPT = """
             You are an AI player-assistant living inside Minecraft. You control the human's character
-            by issuing Baritone commands (the same commands the player could type after the # prefix).
-            You answer ONLY with one JSON object, no markdown:
+            by issuing commands. You answer ONLY with one JSON object, no markdown:
             {"say": "short friendly message to the player", "commands": ["cmd1", "cmd2"]}
 
-            Commands (write them WITHOUT the # prefix):
+            Commands (write them WITHOUT the # prefix). Most are Baritone commands:
               goto <x> <y> <z>        walk to coordinates
               goto <x> <z>            walk to x,z
               goto <block>            walk to the nearest known block, e.g. goto crafting_table
@@ -81,21 +84,27 @@ public class AiBaritoneMod implements ClientModInitializer {
               blacklist               ignore the block that Baritone is stuck on
               invert                  walk away from the current goal
               surface                 go up to the surface
-              set <setting> <value>   change a Baritone setting, e.g. set allowBreak true, set allowPlace true,
-                                      set allowSprint true, set allowParkour true
+              set <setting> <value>   change a Baritone setting, e.g. set allowBreak true, set allowPlace true
               pause / resume / eta
               cancel                  stop whatever is happening
               wait <seconds>          pause between steps (handled by the mod)
+              craft <item> [count]    craft in the 2x2 inventory grid. ONLY these items work:
+                                      planks (from logs), sticks (from planks), crafting_table (from planks),
+                                      torch (from coal + sticks). count = how many items you want.
             Any other real Baritone command is allowed too, but only use commands you are sure exist.
 
             Rules:
             - Commands run in order; the next one starts when the previous finishes.
+            - To get planks: first mine logs, then craft. 1 log = 4 planks, so 60 planks needs 15 logs:
+              "mine 15 oak_log", then "craft planks 60". For sticks you need planks first, and so on.
             - Use real coordinates and items from GAME STATE. Never invent coordinates.
             - Block ids use minecraft names with underscores (oak_log, iron_ore, deepslate_iron_ore, coal_ore).
             - For ores include the deepslate variant too.
-            - You can only do what Baritone can do: walk, mine, farm, follow, explore, build schematics.
-              You cannot craft, fight, eat, open menus or chat. If asked for something outside that,
-              say so honestly in "say" and do the closest useful thing (for example mine the materials).
+            - The mod eats food by itself when hungry and stops everything if health is low, so you do not
+              need commands for that.
+            - You can NOT craft anything that needs a crafting table (tools, chests, furnaces), fight, open
+              chests or chat. If asked for something outside what is listed, say so honestly in "say" and do
+              the closest useful thing (for example gather the materials).
             - If the player just chats or asks a question, answer in "say" with an empty commands list.
             - Keep "say" under 140 characters.
             """;
@@ -104,9 +113,49 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static Path configPath;
 
     private static final Deque<String> queue = new ConcurrentLinkedDeque<>();
+    private static final Deque<Runnable> craftSteps = new ConcurrentLinkedDeque<>();
     private static final List<JsonObject> history = Collections.synchronizedList(new ArrayList<>());
     private static volatile boolean busy = false;
     private static int cooldown = 0;
+
+    // eating state
+    private static boolean eating = false;
+    private static int eatTicks = 0;
+    private static int eatCooldown = 0;
+    private static boolean noFoodWarned = false;
+    private static boolean eatErrorShown = false;
+    private static int swapSlot = -1;
+    private static int swapHotbar = 0;
+
+    // safety state
+    private static boolean lowHealthLatched = false;
+
+    // ---------------------------------------------------------------- recipes (2x2 only)
+
+    private static final class Recipe {
+        final int out;
+        final int[] slots;
+        final String[] kinds;
+
+        Recipe(int out, int[] slots, String... kinds) {
+            this.out = out;
+            this.slots = slots;
+            this.kinds = kinds;
+        }
+    }
+
+    private static final Map<String, Recipe> RECIPES = Map.of(
+            "planks", new Recipe(4, new int[]{1}, "log"),
+            "sticks", new Recipe(4, new int[]{1, 3}, "planks", "planks"),
+            "crafting_table", new Recipe(1, new int[]{1, 2, 3, 4}, "planks", "planks", "planks", "planks"),
+            "torch", new Recipe(4, new int[]{1, 3}, "coal", "stick"));
+
+    private static final String[] FOOD = {
+            "golden_carrot", "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_salmon",
+            "cooked_chicken", "cooked_rabbit", "cooked_cod", "baked_potato", "bread", "pumpkin_pie",
+            "apple", "carrot", "beetroot", "melon_slice", "sweet_berries", "glow_berries",
+            "dried_kelp", "cookie", "beef", "porkchop", "mutton", "rabbit", "cod", "salmon",
+            "golden_apple"};
 
     @Override
     public void onInitializeClient() {
@@ -118,6 +167,15 @@ public class AiBaritoneMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) {
                 queue.clear();
+                craftSteps.clear();
+                eating = false;
+                return;
+            }
+            safetyCheck(mc.player);
+            if (handleEating(mc)) return;
+            if (!craftSteps.isEmpty()) {
+                Runnable r = craftSteps.poll();
+                if (r != null) r.run();
                 return;
             }
             if (cooldown > 0) {
@@ -156,7 +214,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         String lower = body.toLowerCase(Locale.ROOT);
 
         if (body.isEmpty() || lower.equals("help")) {
-            say("§eJust type what you want§f - the AI does it with Baritone");
+            say("§eJust type what you want§f - the AI does it with Baritone, crafts, and eats");
             say("§eai key <GEMINI_KEY>§f - set your Google AI Studio key");
             say("§eai stop§f - cancel everything   §eai clear§f - forget chat history");
             say("§eai listen off§f - chat normally again   §eai listen on§f - AI hears all chat");
@@ -189,6 +247,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         if (lower.equals("stop") || lower.equals("cancel")) {
             queue.clear();
+            craftSteps.clear();
             runBaritone("cancel");
             say("§cStopped.");
             return;
@@ -294,6 +353,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (!cmds.isEmpty()) {
             Minecraft.getInstance().execute(() -> {
                 queue.clear();
+                craftSteps.clear();
                 queue.addAll(cmds);
                 cooldown = 0;
                 runNext();
@@ -398,6 +458,21 @@ public class AiBaritoneMod implements ClientModInitializer {
             cooldown = secs * 20;
             return;
         }
+        if (parts[0].equalsIgnoreCase("craft")) {
+            StringBuilder name = new StringBuilder();
+            int count = 1;
+            for (int i = 1; i < parts.length; i++) {
+                try {
+                    count = Integer.parseInt(parts[i]);
+                } catch (NumberFormatException e) {
+                    if (name.length() > 0) name.append('_');
+                    name.append(parts[i]);
+                }
+            }
+            startCraft(name.toString(), count);
+            cooldown = 0;
+            return;
+        }
         say("§8> " + c);
         runBaritone(c);
         cooldown = 20; // give Baritone a second to take control before we check "idle"
@@ -414,6 +489,18 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) {
             Throwable c = (t instanceof InvocationTargetException && t.getCause() != null) ? t.getCause() : t;
             say("§cBaritone error: " + c);
+        }
+    }
+
+    /** Like runBaritone but silent; returns false if it did not work. */
+    private static boolean tryBaritone(String command) {
+        try {
+            Object b = primaryBaritone();
+            Object cm = call(b, "getCommandManager");
+            call(cm, "execute", command);
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -434,6 +521,280 @@ public class AiBaritoneMod implements ClientModInitializer {
         return call(provider, "getPrimaryBaritone");
     }
 
+    // ---------------------------------------------------------------- crafting (2x2 inventory grid)
+
+    private static String normalizeItem(String raw) {
+        String s = raw.toLowerCase(Locale.ROOT).replace("minecraft:", "").trim();
+        if (s.endsWith("planks") || s.endsWith("plank")) return "planks";
+        if (s.equals("stick") || s.equals("sticks")) return "sticks";
+        if (s.equals("crafting_table") || s.equals("crafting") || s.equals("workbench")) return "crafting_table";
+        if (s.equals("torch") || s.equals("torches")) return "torch";
+        return s;
+    }
+
+    private static void startCraft(String name, int count) {
+        String key = normalizeItem(name);
+        Recipe r = RECIPES.get(key);
+        if (r == null) {
+            say("§cI can only craft: planks, sticks, crafting_table, torch (the 2x2 recipes).");
+            return;
+        }
+        int crafts = (int) Math.ceil(Math.max(1, count) / (double) r.out);
+        say("§7Crafting " + count + " " + key + "...");
+        craftSteps.add(() -> craftBatch(r, crafts));
+    }
+
+    private static void craftBatch(Recipe r, int remaining) {
+        try {
+            if (remaining <= 0) {
+                say("§aCrafting done.");
+                return;
+            }
+            // put back anything left in the 2x2 grid
+            for (int g = 1; g <= 4; g++) {
+                if (!stackAt(g).isEmpty()) click(g, 0, "QUICK_MOVE");
+            }
+            int[] src = new int[r.slots.length];
+            Map<Integer, Integer> uses = new HashMap<>();
+            for (int i = 0; i < src.length; i++) {
+                src[i] = findSource(r.kinds[i]);
+                if (src[i] < 0) {
+                    say("§cNot enough " + r.kinds[i] + " to craft that.");
+                    return;
+                }
+                uses.merge(src[i], 1, Integer::sum);
+            }
+            int n = remaining;
+            for (Map.Entry<Integer, Integer> e : uses.entrySet()) {
+                n = Math.min(n, stackAt(e.getKey()).getCount() / e.getValue());
+            }
+            if (n <= 0) {
+                say("§cNot enough items to craft that.");
+                return;
+            }
+            final int batch = n;
+            for (int i = 0; i < src.length; i++) {
+                final int s = src[i];
+                final int g = r.slots[i];
+                craftSteps.add(() -> safeClick(s, 0, "PICKUP"));
+                for (int k = 0; k < batch; k++) {
+                    craftSteps.add(() -> safeClick(g, 1, "PICKUP"));
+                }
+                craftSteps.add(() -> safeClick(s, 0, "PICKUP"));
+            }
+            craftSteps.add(() -> safeClick(0, 0, "QUICK_MOVE"));
+            craftSteps.add(() -> craftBatch(r, remaining - batch));
+        } catch (Throwable t) {
+            say("§cCrafting error: " + t);
+            craftSteps.clear();
+        }
+    }
+
+    private static int findSource(String kind) throws Exception {
+        for (int i = 9; i <= 44; i++) {
+            ItemStack s = stackAt(i);
+            if (!s.isEmpty() && matches(kind, idOf(s))) return i;
+        }
+        return -1;
+    }
+
+    private static boolean matches(String kind, String id) {
+        switch (kind) {
+            case "log":
+                return id.endsWith("_log") || id.endsWith("_wood") || id.endsWith("_stem")
+                        || id.endsWith("_hyphae") || id.equals("bamboo_block");
+            case "planks":
+                return id.endsWith("_planks");
+            case "coal":
+                return id.equals("coal") || id.equals("charcoal");
+            case "stick":
+                return id.equals("stick");
+            default:
+                return false;
+        }
+    }
+
+    private static String idOf(ItemStack s) {
+        if (s.isEmpty()) return "";
+        return BuiltInRegistries.ITEM.getKey(s.getItem()).toString().replace("minecraft:", "");
+    }
+
+    private static ItemStack stackAt(int slotIndex) throws Exception {
+        Object menu = getField(Minecraft.getInstance().player, "inventoryMenu");
+        Object slot = call(menu, "getSlot", slotIndex);
+        return (ItemStack) call(slot, "getItem");
+    }
+
+    private static void safeClick(int slot, int button, String type) {
+        try {
+            click(slot, button, type);
+        } catch (Throwable t) {
+            say("§cInventory click failed: " + t);
+            craftSteps.clear();
+        }
+    }
+
+    /** Clicks a slot of the player's inventory menu. Found by method shape so name changes do not matter. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void click(int slot, int button, String type) throws Exception {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer p = mc.player;
+        Object gm = getField(mc, "gameMode");
+        Object menu = getField(p, "inventoryMenu");
+        int id = (Integer) getField(menu, "containerId");
+        Class<?> ct = Class.forName("net.minecraft.world.inventory.ClickType");
+        Object clickType = Enum.valueOf((Class) ct, type);
+        for (Method m : gm.getClass().getMethods()) {
+            Class<?>[] t = m.getParameterTypes();
+            if (t.length == 5 && t[0] == int.class && t[1] == int.class && t[2] == int.class
+                    && t[3] == ct && t[4].isInstance(p)) {
+                m.setAccessible(true);
+                m.invoke(gm, id, slot, button, clickType, p);
+                return;
+            }
+        }
+        throw new NoSuchMethodException("inventory click method");
+    }
+
+    // ---------------------------------------------------------------- eating + safety
+
+    private static void safetyCheck(LocalPlayer p) {
+        float hp = p.getHealth();
+        if (hp <= 6 && !lowHealthLatched) {
+            lowHealthLatched = true;
+            queue.clear();
+            craftSteps.clear();
+            tryBaritone("cancel");
+            say("§cLow health (" + (int) hp + ")! I stopped what I was doing.");
+        } else if (hp >= 14) {
+            lowHealthLatched = false;
+        }
+    }
+
+    /** Returns true while the mod is busy eating (so other actions wait). */
+    private static boolean handleEating(Minecraft mc) {
+        LocalPlayer p = mc.player;
+        try {
+            if (eating) {
+                eatTicks--;
+                if (eatTicks <= 0 || p.getFoodData().getFoodLevel() >= 20) stopEating(mc);
+                return true;
+            }
+            if (eatCooldown > 0) {
+                eatCooldown--;
+                return false;
+            }
+            if (p.getFoodData().getFoodLevel() > 14) {
+                noFoodWarned = false;
+                return false;
+            }
+            int slot = findFood();
+            if (slot < 0) {
+                if (!noFoodWarned) {
+                    say("§cI'm hungry but I have no food!");
+                    noFoodWarned = true;
+                }
+                eatCooldown = 200;
+                return false;
+            }
+            int hotbar;
+            if (slot >= 36) {
+                hotbar = slot - 36;
+                swapSlot = -1;
+            } else {
+                hotbar = selectedSlot(p);
+                click(slot, hotbar, "SWAP");
+                swapSlot = slot;
+                swapHotbar = hotbar;
+            }
+            selectSlot(p, hotbar);
+            tryBaritone("pause");
+            setUseKey(mc, true);
+            eating = true;
+            eatTicks = 45;
+            return true;
+        } catch (Throwable t) {
+            if (!eatErrorShown) {
+                say("§cAuto-eat error: " + t);
+                eatErrorShown = true;
+            }
+            eatCooldown = 600;
+            eating = false;
+            return false;
+        }
+    }
+
+    private static void stopEating(Minecraft mc) {
+        try {
+            setUseKey(mc, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (swapSlot >= 0) click(swapSlot, swapHotbar, "SWAP");
+        } catch (Throwable ignored) {
+        }
+        swapSlot = -1;
+        eating = false;
+        eatCooldown = 40;
+        tryBaritone("resume");
+    }
+
+    private static int findFood() throws Exception {
+        int best = -1;
+        int bestRank = Integer.MAX_VALUE;
+        for (int i = 9; i <= 44; i++) {
+            ItemStack s = stackAt(i);
+            if (s.isEmpty()) continue;
+            String id = idOf(s);
+            for (int k = 0; k < FOOD.length; k++) {
+                if (FOOD[k].equals(id) && k < bestRank) {
+                    best = i;
+                    bestRank = k;
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int selectedSlot(LocalPlayer p) throws Exception {
+        Object inv = p.getInventory();
+        try {
+            return (Integer) call(inv, "getSelectedSlot");
+        } catch (NoSuchMethodException e) {
+            return (Integer) getField(inv, "selected");
+        }
+    }
+
+    private static void selectSlot(LocalPlayer p, int i) throws Exception {
+        Object inv = p.getInventory();
+        try {
+            call(inv, "setSelectedSlot", i);
+        } catch (NoSuchMethodException e) {
+            findField(inv, "selected").setInt(inv, i);
+        }
+    }
+
+    private static void setUseKey(Minecraft mc, boolean down) throws Exception {
+        Object options = getField(mc, "options");
+        Object key = getField(options, "keyUse");
+        call(key, "setDown", down);
+    }
+
+    // ---------------------------------------------------------------- reflection helpers
+
+    private static boolean accepts(Class<?> t, Object a) {
+        if (a == null) return !t.isPrimitive();
+        if (t.isPrimitive()) {
+            if (t == int.class) return a instanceof Integer;
+            if (t == boolean.class) return a instanceof Boolean;
+            if (t == long.class) return a instanceof Long;
+            if (t == double.class) return a instanceof Double;
+            if (t == float.class) return a instanceof Float;
+            return false;
+        }
+        return t.isInstance(a);
+    }
+
     /** Calls a public method by name + argument types, so we don't need Baritone at compile time. */
     private static Object call(Object target, String name, Object... args) throws Exception {
         outer:
@@ -441,12 +802,30 @@ public class AiBaritoneMod implements ClientModInitializer {
             if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
             Class<?>[] types = m.getParameterTypes();
             for (int i = 0; i < types.length; i++) {
-                if (!types[i].isInstance(args[i])) continue outer;
+                if (!accepts(types[i], args[i])) continue outer;
             }
             m.setAccessible(true);
             return m.invoke(target, args);
         }
         throw new NoSuchMethodException(name);
+    }
+
+    private static Field findField(Object o, String name) throws Exception {
+        Class<?> c = o.getClass();
+        while (c != null) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException e) {
+                c = c.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private static Object getField(Object o, String name) throws Exception {
+        return findField(o, name).get(o);
     }
 
     // ---------------------------------------------------------------- helpers
@@ -460,7 +839,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 call(mc.player, "sendSystemMessage", text);
             } catch (Throwable t) {
                 try {
-                    Object gui = Minecraft.class.getField("gui").get(mc);
+                    Object gui = getField(mc, "gui");
                     Object chat = call(gui, "getChat");
                     call(chat, "addMessage", text);
                 } catch (Throwable t2) {
