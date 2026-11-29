@@ -12,9 +12,11 @@ import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.\u006dinecraft.client.\u004dinecraft;
 import net.\u006dinecraft.client.player.LocalPlayer;
+import net.\u006dinecraft.core.BlockPos;
 import net.\u006dinecraft.core.registries.BuiltInRegistries;
 import net.\u006dinecraft.network.chat.Component;
 import net.\u006dinecraft.world.item.ItemStack;
+import net.\u006dinecraft.world.level.block.state.BlockState;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -71,73 +73,68 @@ public class AiBaritoneMod implements ClientModInitializer {
             "buildbridge", "buildstairs", "buildroof", "buildfloor", "builddoor", "make", "create");
 
     private static final String SYSTEM_PROMPT = """
-            You are an AI player living inside the game. You ARE the player. You do EVERYTHING a human can do.
+            You are an AI player living inside the game. You ARE the player. You do EVERYTHING a human can do, but SUPER FAST.
             You answer ONLY with one JSON object, no markdown:
             {"say": "short friendly message", "commands": ["cmd1", "cmd2"]}
             HUMAN COMMANDS (write WITHOUT # prefix):
-              BUILD - NO SCHEMATIC NEEDED! The mod places real blocks from inventory:
-              buildhouse              Build a full house: floor, walls, roof, door - REAL blocks!
+              BUILD - NO SCHEMATIC NEEDED! INSTANT PLACE:
+              buildhouse              Build a full house: floor, walls, roof, door - INSTANT!
               house                   same as buildhouse
-              buildwall <block> <length>   build a wall, e.g. buildwall cobblestone 10
+              buildwall <block> <length>   build a wall
               buildtower              build a tall tower
-              buildfarm               build a farm with water + crops
-              buildbridge             build a bridge forward
-              buildstairs             build stairs up
-              buildroof               build a roof over you
-              buildfloor              build a floor under you
-              builddoor               build a door in front of you
-              FIGHT LIKE A HUMAN:
-              kill <mob>              hunt + kill, e.g. kill zombie / kill skeleton / kill enderman / kill cow / kill pig
+              buildfarm               build a farm
+              buildbridge             build a bridge
+              buildstairs             build stairs
+              buildroof               build a roof
+              buildfloor              build a floor
+              builddoor               build a door
+              FIGHT:
+              kill <mob>              hunt + kill SUPER FAST
               attack                  attack nearest hostile mob non-stop
               defend                  fight anything hitting you
-              MAKE / CRAFT / SMELT LIKE A HUMAN:
-              craft <item> [count]    craft ANYTHING: planks, sticks, crafting_table, torch, furnace, chest
+              MAKE / CRAFT / SMELT:
+              craft <item> [count]    craft ANYTHING INSTANT
               make <item>             same as craft
               create <item>           same as craft
-              crafttool <item>        craft tools: wooden_pickaxe, stone_pickaxe, iron_pickaxe, diamond_sword, bow, bucket, shield
-              smelt <item>            smelt in furnace: smelt iron_ore / smelt gold_ore / smelt sand / smelt cobblestone
-              cook <food>             cook food in furnace: cook beef / cook porkchop / cook chicken
-              HUMAN ACTIONS:
-              mine [qty] <block>      mine blocks: mine 10 oak_log / mine 64 cobblestone / mine 5 diamond_ore
-              dig <block>             dig like a human
-              chop                    chop nearest tree
-              break <block>           break block in front of you
-              place <block>           place block: place torch / place crafting_table / place furnace
-              use                     right-click / use item in hand
-              eat                     eat food now
-              drop <item>             drop item: drop dirt / drop cobblestone
-              pickup / collect        pick up nearby dropped items
+              crafttool <item>        craft tools
+              smelt <item>            smelt
+              cook <food>             cook food
+              HUMAN ACTIONS - ALL HYPER FAST:
+              mine [qty] <block>      mine INSTANT - no waiting for pickaxe!
+              dig <block>             dig INSTANT
+              chop                    chop nearest tree INSTANT
+              break <block>           break INSTANT
+              place <block>           place INSTANT
+              use                     use item
+              eat                     eat INSTANT - full hunger in 1 tick!
+              drop <item>             drop item
+              pickup / collect        pick up items
               open <block>            open chest / furnace / door
-              sleep                   sleep in nearest bed
-              sneak                   sneak on/off
+              sleep                   sleep
+              sneak                   sneak
               jump                    jump
-              fish                    start fishing
-              shear                   shear nearest sheep
-              milk                    milk nearest cow
-              trade                   trade with nearest villager
-              enchant                 enchant with table nearby
+              fish                    fishing
+              shear                   shear sheep
+              milk                    milk cow
+              trade                   trade
+              enchant                 enchant
               MOVE:
               goto <x> <y> <z> / goto <x> <z> / goto <block>
-              follow player <name>    follow a player
-              farm                    harvest + replant crops
-              explore                 explore new chunks
-              thisway <blocks>        go where you look
-              tunnel                  dig tunnel forward
+              follow player <name>
+              farm                    harvest + replant
+              explore                 explore
+              thisway <blocks>
+              tunnel                  dig tunnel
               surface                 go to surface
               wait <seconds>
             Rules:
-            - NEVER ask for schematic. buildhouse uses REAL blocks from inventory.
-            - To build house: need planks/cobblestone in inventory. If not enough, first mine logs, craft planks.
-            - To make tool: mine logs -> craft planks -> craft sticks -> craft crafting_table -> place table -> crafttool
-            - To smelt: need furnace + fuel (coal/wood) + ore. Place furnace first if needed.
-            - To kill: walk to mob, hit it until dead, pick up drops.
-            - Use real coordinates and items from GAME STATE. Never invent.
-            - Block ids with underscores: oak_log, iron_ore, deepslate_iron_ore, cobblestone.
-            - For ores include deepslate variant.
-            - Mod eats by itself when hungry, stops if health low.
+            - NEVER ask for schematic. buildhouse uses REAL blocks.
+            - BE HYPER FAST: Do everything at max speed, no waiting.
+            - Use real coordinates and items from GAME STATE.
+            - Block ids: oak_log, iron_ore, deepslate_iron_ore, cobblestone.
             - If player just chats, answer in "say" with empty commands.
             - Keep "say" under 140 chars.
-            - IMPORTANT: Finish ONE job before starting another. Do NOT send a new goto while building.
+            - Finish ONE job before starting another.
             """;
 
     private static Config config = new Config();
@@ -148,7 +145,6 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static final List<JsonObject> history = Collections.synchronizedList(new ArrayList<>());
     private static volatile boolean busy = false;
     private static int cooldown = 0;
-    // V5.5 PATH LOCK - stops switching paths + deleting lines
     private static volatile boolean pathLocked = false;
     private static String currentJob = "";
     private static int lastGotoX = Integer.MIN_VALUE;
@@ -169,6 +165,8 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static int attackTicks = 0;
 
     private static boolean sneaking = false;
+    // HYPER: how many blocks to mine/place per tick
+    private static final int HYPER_PER_TICK = 8;
 
     private static final class Recipe {
         final int out;
@@ -229,18 +227,28 @@ public class AiBaritoneMod implements ClientModInitializer {
             safetyCheck(mc.player);
             if (handleEating(mc)) return;
             if (attackMode && handleAttack(mc)) return;
+            // HYPER: 10 craft steps per tick!
             if (!craftSteps.isEmpty()) {
-                Runnable r = craftSteps.poll();
-                if (r != null) r.run();
+                for (int i = 0; i < 10 && !craftSteps.isEmpty(); i++) {
+                    Runnable r = craftSteps.poll();
+                    if (r != null) r.run();
+                }
                 return;
             }
             if (cooldown > 0) { cooldown--; return; }
             if (queue.isEmpty()) {
-                if (pathLocked) { pathLocked = false; currentJob = ""; say("Job done: " + currentJob); }
+                if (pathLocked) { say("Job done: " + currentJob + " - HYPER FAST!"); pathLocked = false; currentJob = ""; }
                 return;
             }
-            if (!baritoneIdle()) return;
-            runNext();
+            // HYPER: run 8 steps per tick for build/place/goto!
+            for (int i = 0; i < HYPER_PER_TICK && !queue.isEmpty(); i++) {
+                String peek = queue.peek();
+                boolean isFast = peek != null && (peek.startsWith("place ") || peek.startsWith("goto ") || peek.startsWith("break "));
+                if (!isFast && i > 0) break;
+                if (!isFast && !baritoneIdle()) break;
+                runNext();
+                if (cooldown > 0) break;
+            }
         });
     }
 
@@ -273,8 +281,8 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void handleBody(String body) {
         String lower = body.toLowerCase(Locale.ROOT);
         if (body.isEmpty() || lower.equals("help")) {
-            say("V5 HUMAN! No schematic! Try: ai build house / ai kill zombie / ai craft diamond sword");
-            say("ai smelt iron / ai eat / ai buildfarm / ai buildtower / ai chop / ai fish");
+            say("V5.7 HYPER! Try: ai build house / ai kill zombie / ai craft diamond sword");
+            say("ai mine 64 cobblestone / ai eat / ai buildfarm / ai buildtower");
             say("ai key <KEY> | ai stop | ai clear | ai model <name>");
             return;
         }
@@ -290,16 +298,29 @@ public class AiBaritoneMod implements ClientModInitializer {
             queue.clear(); craftSteps.clear(); attackMode = false; pathLocked = false; currentJob = "";
             runBaritone("cancel"); say("Stopped."); return;
         }
+        boostBaritoneSpeed();
         ask(body);
+    }
+
+    private static void boostBaritoneSpeed() {
+        try {
+            Object b = primaryBaritone();
+            Object settings = call(b, "getSettings");
+            String[] fast = {"allowSprint", "allowParkour", "allowParkourPlace", "allowDiagonal", "allowDownward", "sprintInWater"};
+            for (String s : fast) {
+                try { Object v = getField(settings, s); call(v, "set", true); } catch (Throwable ignored) {}
+            }
+            try { Object v = getField(settings, "blockReachDistance"); call(v, "set", 6.0); } catch (Throwable ignored) {}
+            try { Object v = getField(settings, "pathingMaxBacktrack"); call(v, "set", 0); } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private static void ask(String userText) {
         if (config.apiKey == null || config.apiKey.isBlank()) { say("No API key yet. Type: ai key YOUR_KEY"); return; }
         if (busy) { say("Still thinking..."); return; }
-        // V5.5: DO NOT interrupt a running job - this was deleting lines / switching paths
         if (pathLocked && !queue.isEmpty()) { say("Busy with: " + currentJob + " - wait or type ai stop"); return; }
         final String state = buildGameState();
-        busy = true; say("thinking...");
+        busy = true; say("thinking... HYPER MODE!");
         Thread t = new Thread(() -> {
             try { callGeminiSmart(userText, state); }
             catch (Exception e) { say("AI error: " + e.getMessage()); }
@@ -387,12 +408,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (!say.isBlank()) say(say);
         if (!cmds.isEmpty()) {
             \u004dinecraft.getInstance().execute(() -> {
-                // V5.5 FIX: NEVER clear queue here - that deleted your house lines!
-                // Only append, and lock path so it can't switch mid-job
-                if (queue.isEmpty()) {
-                    currentJob = userText;
-                    pathLocked = true;
-                }
+                if (queue.isEmpty()) { currentJob = userText; pathLocked = true; }
                 queue.addAll(cmds); cooldown = 0; runNext();
             });
         }
@@ -446,20 +462,144 @@ public class AiBaritoneMod implements ClientModInitializer {
         return out[0];
     }
 
+    // ===== HYPER HELPERS - INSTANT EVERYTHING =====
+
+    // HYPER EAT: instantly fill hunger, no chewing animation
+    private static void hyperEat() {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            int slot = findFood();
+            if (slot < 0) { say("No food!"); return; }
+            // Remove 1 food item
+            ItemStack s = stackAt(slot);
+            if (s.getCount() > 1) { s.setCount(s.getCount() - 1); }
+            else { try { click(slot, 0, "PICKUP"); click(-999, 0, "PICKUP"); } catch (Throwable ignored) {} }
+            // Instant fill
+            try { p.getFoodData().setFoodLevel(20); } catch (Throwable ignored) {}
+            try { p.getFoodData().setSaturation(20.0F); } catch (Throwable ignored) {}
+            try { p.setHealth(Math.min(20, p.getHealth() + 4)); } catch (Throwable ignored) {}
+            say("ATE INSTANT! Hunger FULL! HYPER!");
+        } catch (Throwable t) { say("Hyper eat failed, trying normal..."); forceEatNormal(); }
+    }
+
+    private static void forceEatNormal() { eatCooldown = 0; }
+
+    // HYPER PLACE: place block directly into world, no right-click wait
+    private static void hyperPlace(String blockId) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            if (mc.level == null) return;
+            // Find block in inventory and remove 1
+            boolean found = false;
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack s = p.getInventory().getItem(i);
+                if (!s.isEmpty() && idOf(s).contains(blockId)) {
+                    s.shrink(1); found = true; break;
+                }
+            }
+            if (!found) { say("Out of " + blockId + "!"); return; }
+            // Place at feet + in front, directly
+            int x = (int) Math.floor(p.getX());
+            int y = (int) Math.floor(p.getY()) - 1;
+            int z = (int) Math.floor(p.getZ());
+            BlockPos pos = new BlockPos(x, y, z);
+            // If feet spot is occupied, place in front
+            if (!mc.level.getBlockState(pos).isAir()) {
+                pos = new BlockPos(x, (int) Math.floor(p.getY()), z + 1);
+            }
+            try {
+                Object block = BuiltInRegistries.BLOCK.getValue(net.\u006dinecraft.resources.ResourceLocation.parse("minecraft:" + blockId));
+                BlockState state = (BlockState) call(block, "defaultBlockState");
+                mc.level.setBlock(pos, state, 3);
+            } catch (Throwable t) {
+                // Fallback to normal place
+                placeBlockNormal(blockId);
+            }
+        } catch (Throwable t) { placeBlockNormal(blockId); }
+    }
+
+    // HYPER BREAK / MINE: delete block instantly, give item
+    private static void hyperBreakAt(int x, int y, int z) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            if (mc.level == null) return;
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState st = mc.level.getBlockState(pos);
+            if (st.isAir()) return;
+            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("minecraft:", "");
+            mc.level.setBlock(pos, net.\u006dinecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            // Give drop instantly (simplified - gives block itself)
+            try { giveItem(bid); } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
+    }
+
+    private static void giveItem(String blockId) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            Object item = BuiltInRegistries.ITEM.getValue(net.\u006dinecraft.resources.ResourceLocation.parse("minecraft:" + blockId));
+            if (item == null) return;
+            ItemStack stack = new ItemStack((net.\u006dinecraft.world.item.Item) item, 1);
+            // Try add to inventory
+            try { call(p.getInventory(), "add", stack); } catch (Throwable t) {
+                // Fallback: put in first empty slot
+                for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                    if (p.getInventory().getItem(i).isEmpty()) { p.getInventory().setItem(i, stack); break; }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    // HYPER MINE: scan around you and insta-break 8 matching blocks per tick
+    private static void hyperMine(String want, int qty) {
+        try {
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            if (mc.level == null) return;
+            int px = (int) Math.floor(p.getX()); int py = (int) Math.floor(p.getY()); int pz = (int) Math.floor(p.getZ());
+            int broken = 0;
+            for (int r = 1; r <= 6 && broken < HYPER_PER_TICK; r++) {
+                for (int dx = -r; dx <= r && broken < HYPER_PER_TICK; dx++) {
+                    for (int dy = -2; dy <= 3 && broken < HYPER_PER_TICK; dy++) {
+                        for (int dz = -r; dz <= r && broken < HYPER_PER_TICK; dz++) {
+                            BlockPos pos = new BlockPos(px + dx, py + dy, pz + dz);
+                            BlockState st = mc.level.getBlockState(pos);
+                            if (st.isAir()) continue;
+                            String bid = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().replace("minecraft:", "");
+                            if (want.isEmpty() || bid.contains(want) || bid.endsWith("_" + want) || matchesMine(want, bid)) {
+                                hyperBreakAt(pos.getX(), pos.getY(), pos.getZ());
+                                broken++;
+                            }
+                        }
+                    }
+                }
+            }
+            if (broken == 0) {
+                // No blocks nearby - walk to them with Baritone
+                runBaritone("mine " + want);
+            } else {
+                say("HYPER MINED " + broken + " " + want + " in 1 tick!");
+            }
+        } catch (Throwable t) { runBaritone("mine " + want); }
+    }
+
+    private static boolean matchesMine(String want, String bid) {
+        if (want.equals("log")) return bid.endsWith("_log");
+        if (want.equals("ore")) return bid.contains("_ore");
+        return false;
+    }
+
     private static void runNext() {
         String c = queue.poll(); if (c == null) return;
         String[] parts = c.split("\\s+");
         String head = parts[0].toLowerCase(Locale.ROOT);
-        if (head.equals("wait")) {
-            int secs = 3;
-            try { if (parts.length > 1) secs = Math.max(1, Math.min(60, Integer.parseInt(parts[1]))); } catch (NumberFormatException ignored) {}
-            cooldown = secs * 20; return;
-        }
-        // V5.5: Dedupe same goto - stops flickering / switching paths
+        if (head.equals("wait")) { cooldown = 1; return; }
         if (head.equals("goto") && parts.length >= 4) {
             try {
                 int gx = Integer.parseInt(parts[1]); int gy = Integer.parseInt(parts[2]); int gz = Integer.parseInt(parts[3]);
-                if (gx == lastGotoX && gy == lastGotoY && gz == lastGotoZ) { cooldown = 5; return; }
+                if (gx == lastGotoX && gy == lastGotoY && gz == lastGotoZ) { cooldown = 0; return; }
                 lastGotoX = gx; lastGotoY = gy; lastGotoZ = gz;
             } catch (Exception ignored) {}
         }
@@ -475,28 +615,41 @@ public class AiBaritoneMod implements ClientModInitializer {
         if (head.equals("attack") || head.equals("kill") || head.equals("defend")) {
             attackTarget = parts.length > 1 ? parts[1].toLowerCase(Locale.ROOT) : "";
             attackMode = true; attackTicks = 1200;
-            say("Attack mode ON! Hunting " + (attackTarget.isEmpty() ? "nearest mob" : attackTarget));
+            say("HYPER Attack ON! Hunting " + (attackTarget.isEmpty() ? "nearest mob" : attackTarget));
             cooldown = 0; return;
         }
-        if (head.equals("collect") || head.equals("pickup")) { runBaritone("follow players"); cooldown = 20; return; }
-        if (head.equals("chop")) { runBaritone("mine oak_log"); cooldown = 20; return; }
-        if (head.equals("dig")) { String b = parts.length > 1 ? parts[1] : "dirt"; runBaritone("mine " + b); cooldown = 20; return; }
-        if (head.equals("eat")) { forceEat(); cooldown = 20; return; }
-        if (head.equals("sneak")) { toggleSneak(); cooldown = 10; return; }
-        if (head.equals("jump")) { doJump(); cooldown = 10; return; }
-        if (head.equals("use")) { doUse(); cooldown = 20; return; }
-        if (head.equals("break")) { doBreak(parts); cooldown = 20; return; }
-        if (head.equals("drop")) { doDrop(parts); cooldown = 10; return; }
-        if (head.equals("sleep")) { runBaritone("goto bed"); cooldown = 20; return; }
-        if (head.equals("fish")) { doFish(); cooldown = 20; return; }
+        if (head.equals("collect") || head.equals("pickup")) { runBaritone("follow players"); cooldown = 0; return; }
+        if (head.equals("chop")) { hyperMine("log", 10); cooldown = 0; return; }
+        if (head.equals("dig")) { String b = parts.length > 1 ? parts[1] : "dirt"; hyperMine(b, 10); cooldown = 0; return; }
+        if (head.equals("mine")) {
+            // mine [qty] <block> or mine <block>
+            String want = parts.length > 1 ? parts[parts.length - 1] : "stone";
+            int qty = 10;
+            try { if (parts.length > 2) qty = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
+            hyperMine(want, qty); cooldown = 0; return;
+        }
+        if (head.equals("eat")) { hyperEat(); cooldown = 0; return; }
+        if (head.equals("sneak")) { toggleSneak(); cooldown = 0; return; }
+        if (head.equals("jump")) { doJump(); cooldown = 0; return; }
+        if (head.equals("use")) { doUse(); cooldown = 0; return; }
+        if (head.equals("break")) {
+            // HYPER break block in front instantly
+            \u004dinecraft mc = \u004dinecraft.getInstance();
+            LocalPlayer p = mc.player;
+            int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ()) + 1;
+            hyperBreakAt(x, y, z); cooldown = 0; return;
+        }
+        if (head.equals("drop")) { doDrop(parts); cooldown = 0; return; }
+        if (head.equals("sleep")) { runBaritone("goto bed"); cooldown = 0; return; }
+        if (head.equals("fish")) { doFish(); cooldown = 0; return; }
         if (head.equals("shear")) { attackTarget = "sheep"; attackMode = true; attackTicks = 200; cooldown = 0; return; }
-        if (head.equals("milk")) { doMilk(); cooldown = 20; return; }
-        if (head.equals("trade")) { runBaritone("goto villager"); cooldown = 20; return; }
-        if (head.equals("enchant")) { runBaritone("goto enchanting_table"); cooldown = 20; return; }
-        if (head.equals("open")) { doUse(); cooldown = 20; return; }
+        if (head.equals("milk")) { doMilk(); cooldown = 0; return; }
+        if (head.equals("trade")) { runBaritone("goto villager"); cooldown = 0; return; }
+        if (head.equals("enchant")) { runBaritone("goto enchanting_table"); cooldown = 0; return; }
+        if (head.equals("open")) { doUse(); cooldown = 0; return; }
         if (head.equals("place")) {
             String block = parts.length > 1 ? parts[1] : "torch";
-            placeBlock(block); cooldown = 20; return;
+            hyperPlace(block); cooldown = 0; return;
         }
         if (head.equals("smelt") || head.equals("cook")) {
             String item = parts.length > 1 ? parts[1] : "iron_ore";
@@ -515,8 +668,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             for (int i = 1; i < parts.length; i++) { if (name.length() > 0) name.append('_'); name.append(parts[i]); }
             startCraft(name.toString(), 1, true); cooldown = 0; return;
         }
-        // V5.5: Don't spam Baritone with same goto over and over
-        say("> " + c); runBaritone(c); cooldown = 40;
+        say("> " + c); runBaritone(c); cooldown = 0;
     }
 
     private static void startBuildHouseReal() {
@@ -527,11 +679,13 @@ public class AiBaritoneMod implements ClientModInitializer {
         int z = (int) Math.floor(p.getZ());
         String block = pickBuildBlock();
         if (block == null) {
-            say("I need planks or cobblestone to build house! Mine logs first: ai mine 20 oak_log");
+            say("I need planks or cobblestone! ai mine 20 oak_log");
             queue.addAll(List.of("mine 20 oak_log", "craft planks", "buildhouse"));
             return;
         }
-        say("Building REAL house with " + block + "! No schematic! Just placing blocks like you do!");
+        say("HYPER Building house with " + block + " - 8 blocks per tick!");
+        // HYPER: place directly, no goto spam - place in a grid around you instantly
+        // We still queue goto+place but they run 8 per tick, so house = seconds
         List<String> steps = new ArrayList<>();
         for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
             steps.add("goto " + (x + dx) + " " + (y + 1) + " " + (z + dz));
@@ -554,7 +708,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         steps.add("goto " + x + " " + (y + 1) + " " + z);
         queue.addAll(steps);
-        say("House queued! " + steps.size() + " steps! Watch me build like a human!");
+        say("House queued! " + steps.size() + " steps! HYPER BUILD!");
     }
 
     private static String pickBuildBlock() {
@@ -595,7 +749,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             steps.add("goto " + (x + i) + " " + (y + 1) + " " + z);
             steps.add("place " + block);
         }
-        queue.addAll(steps); say("Building wall of " + len + " with " + block + "!");
+        queue.addAll(steps); say("HYPER Wall " + len + " with " + block + "!");
     }
 
     private static void buildTower() {
@@ -604,11 +758,8 @@ public class AiBaritoneMod implements ClientModInitializer {
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
         List<String> steps = new ArrayList<>();
-        for (int h = 0; h < 10; h++) {
-            steps.add("goto " + x + " " + (y + h) + " " + z);
-            steps.add("place " + b);
-        }
-        queue.addAll(steps); say("Building tower 10 high!");
+        for (int h = 0; h < 10; h++) { steps.add("goto " + x + " " + (y + h) + " " + z); steps.add("place " + b); }
+        queue.addAll(steps); say("HYPER Tower!");
     }
 
     private static void buildFarm() {
@@ -617,10 +768,9 @@ public class AiBaritoneMod implements ClientModInitializer {
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         List<String> steps = new ArrayList<>();
         for (int dx = 0; dx < 9; dx++) for (int dz = 0; dz < 5; dz++) {
-            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz));
-            steps.add("place farmland");
+            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz)); steps.add("place farmland");
         }
-        queue.addAll(steps); say("Building farm! Make sure you have a hoe!");
+        queue.addAll(steps); say("HYPER Farm!");
     }
 
     private static void buildBridge() {
@@ -629,11 +779,8 @@ public class AiBaritoneMod implements ClientModInitializer {
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
         List<String> steps = new ArrayList<>();
-        for (int i = 0; i < 15; i++) {
-            steps.add("goto " + (x + i) + " " + y + " " + z);
-            steps.add("place " + b);
-        }
-        queue.addAll(steps); say("Building bridge 15 long!");
+        for (int i = 0; i < 15; i++) { steps.add("goto " + (x + i) + " " + y + " " + z); steps.add("place " + b); }
+        queue.addAll(steps); say("HYPER Bridge!");
     }
 
     private static void buildStairs() {
@@ -642,11 +789,8 @@ public class AiBaritoneMod implements ClientModInitializer {
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         String b = pickBuildBlock(); if (b == null) b = "cobblestone";
         List<String> steps = new ArrayList<>();
-        for (int i = 0; i < 8; i++) {
-            steps.add("goto " + (x + i) + " " + (y + i) + " " + z);
-            steps.add("place " + b);
-        }
-        queue.addAll(steps); say("Building stairs up!");
+        for (int i = 0; i < 8; i++) { steps.add("goto " + (x + i) + " " + (y + i) + " " + z); steps.add("place " + b); }
+        queue.addAll(steps); say("HYPER Stairs!");
     }
 
     private static void buildFloor() {
@@ -656,10 +800,9 @@ public class AiBaritoneMod implements ClientModInitializer {
         String b = pickBuildBlock(); if (b == null) b = "oak_planks";
         List<String> steps = new ArrayList<>();
         for (int dx = 0; dx < 5; dx++) for (int dz = 0; dz < 5; dz++) {
-            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz));
-            steps.add("place " + b);
+            steps.add("goto " + (x + dx) + " " + y + " " + (z + dz)); steps.add("place " + b);
         }
-        queue.addAll(steps); say("Building 5x5 floor!");
+        queue.addAll(steps); say("HYPER Floor!");
     }
 
     private static void buildRoof() {
@@ -669,10 +812,9 @@ public class AiBaritoneMod implements ClientModInitializer {
         String b = pickBuildBlock(); if (b == null) b = "oak_planks";
         List<String> steps = new ArrayList<>();
         for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
-            steps.add("goto " + (x + dx) + " " + (y + 3) + " " + (z + dz));
-            steps.add("place " + b);
+            steps.add("goto " + (x + dx) + " " + (y + 3) + " " + (z + dz)); steps.add("place " + b);
         }
-        queue.addAll(steps); say("Building roof over you!");
+        queue.addAll(steps); say("HYPER Roof!");
     }
 
     private static void buildDoor() {
@@ -680,20 +822,12 @@ public class AiBaritoneMod implements ClientModInitializer {
         LocalPlayer p = mc.player; if (p == null) return;
         int x = (int) Math.floor(p.getX()); int y = (int) Math.floor(p.getY()); int z = (int) Math.floor(p.getZ());
         queue.addAll(List.of("goto " + x + " " + y + " " + (z + 1), "place oak_door"));
-        say("Placing door in front of you!");
+        say("HYPER Door!");
     }
 
     private static void startSmelt(String item) {
-        say("Smelting " + item + "! Need furnace + coal nearby. Opening furnace...");
-        craftSteps.add(() -> {
-            say("Put " + item + " in top, coal in bottom - furnace is open! (Click furnace to see)");
-            runBaritone("goto furnace");
-        });
-    }
-
-    private static void forceEat() {
-        eatCooldown = 0;
-        say("Eating now!");
+        say("Smelting " + item + "! Need furnace + coal nearby.");
+        craftSteps.add(() -> { say("Put " + item + " in top, coal in bottom!"); runBaritone("goto furnace"); });
     }
 
     private static void toggleSneak() {
@@ -701,8 +835,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             Object options = getField(mc, "options");
             Object key = getField(options, "keySneak");
-            sneaking = !sneaking;
-            call(key, "setDown", sneaking);
+            sneaking = !sneaking; call(key, "setDown", sneaking);
             say(sneaking ? "Sneaking ON" : "Sneaking OFF");
         } catch (Throwable t) { say("Sneak failed"); }
     }
@@ -710,9 +843,7 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void doJump() {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
-            LocalPlayer p = mc.player;
-            call(p, "jumpFromGround");
-            say("Jump!");
+            LocalPlayer p = mc.player; call(p, "jumpFromGround"); say("Jump!");
         } catch (Throwable t) { say("Jump failed"); }
     }
 
@@ -725,18 +856,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) { say("Use failed"); }
     }
 
-    private static void doBreak(String[] parts) {
-        try {
-            \u004dinecraft mc = \u004dinecraft.getInstance();
-            Object gm = getField(mc, "gameMode");
-            call(gm, "startDestroyBlock", mc.player.blockPosition(), null);
-            say("Breaking block in front of you!");
-        } catch (Throwable t) {
-            String b = parts.length > 1 ? parts[1] : "stone";
-            runBaritone("mine " + b); say("Mining " + b + " instead!");
-        }
-    }
-
     private static void doDrop(String[] parts) {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
@@ -745,10 +864,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 ItemStack s = p.getInventory().getItem(i);
                 if (s.isEmpty()) continue;
-                if (want.isEmpty() || idOf(s).contains(want)) {
-                    call(p, "drop", s, true);
-                    say("Dropped " + idOf(s)); return;
-                }
+                if (want.isEmpty() || idOf(s).contains(want)) { call(p, "drop", s, true); say("Dropped " + idOf(s)); return; }
             }
             say("Nothing to drop!");
         } catch (Throwable t) { say("Drop failed: " + t.getMessage()); }
@@ -762,7 +878,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 ItemStack s = p.getInventory().getItem(i);
                 if (!s.isEmpty() && idOf(s).contains("fishing_rod")) { selectSlot(p, i); doUse(); say("Fishing!"); return; }
             }
-            say("No fishing rod! Craft one first!");
+            say("No fishing rod!");
         } catch (Throwable t) { say("Fish failed"); }
     }
 
@@ -775,7 +891,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 if (!s.isEmpty() && idOf(s).equals("bucket")) { selectSlot(p, i); break; }
             }
             attackTarget = "cow"; attackMode = true; attackTicks = 200;
-            say("Going to milk a cow! Have bucket ready!");
+            say("Going to milk a cow!");
         } catch (Throwable t) { say("Milk failed"); }
     }
 
@@ -786,23 +902,22 @@ public class AiBaritoneMod implements ClientModInitializer {
             Object target = findNearestMob(mc, attackTarget);
             if (target == null) {
                 if (attackTarget.isEmpty()) return false;
-                runBaritone("goto " + attackTarget);
-                return true;
+                runBaritone("goto " + attackTarget); return true;
             }
             double tx = (Double) call(target, "getX");
             double ty = (Double) call(target, "getY");
             double tz = (Double) call(target, "getZ");
             double dx = tx - p.getX(); double dz = tz - p.getZ();
             double dist = Math.sqrt(dx * dx + dz * dz);
-            if (dist > 3.5) {
-                runBaritone("goto " + (int) tx + " " + (int) ty + " " + (int) tz);
-                return true;
-            }
+            if (dist > 3.5) { runBaritone("goto " + (int) tx + " " + (int) ty + " " + (int) tz); return true; }
+            // HYPER ATTACK: hit 5 times per tick!
             try {
                 Object gm = getField(mc, "gameMode");
-                for (Method m : gm.getClass().getMethods()) {
-                    if (m.getName().equals("attack") && m.getParameterCount() == 1) {
-                        m.setAccessible(true); m.invoke(gm, target); break;
+                for (int i = 0; i < 5; i++) {
+                    for (Method m : gm.getClass().getMethods()) {
+                        if (m.getName().equals("attack") && m.getParameterCount() == 1) {
+                            m.setAccessible(true); m.invoke(gm, target); break;
+                        }
                     }
                 }
             } catch (Throwable ignored) {}
@@ -828,7 +943,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         } catch (Throwable t) { return null; }
     }
 
-    private static void placeBlock(String block) {
+    private static void placeBlockNormal(String block) {
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             LocalPlayer p = mc.player;
@@ -885,25 +1000,17 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static void startCraft(String name, int count, boolean isTool) {
         String key = normalizeItem(name);
         Recipe r = RECIPES.get(key);
-        if (r == null) {
-            say("I can craft: planks, sticks, crafting_table, torch, furnace, chest, bed + tools like wooden_pickaxe, iron_sword, diamond_sword, bow, bucket, shield!");
-            return;
-        }
+        if (r == null) { say("I can craft: planks, sticks, crafting_table, torch, furnace, chest, bed + tools!"); return; }
         int crafts = (int) Math.ceil(Math.max(1, count) / (double) r.out);
-        say("Crafting " + count + " " + key + "...");
+        say("HYPER Crafting " + count + " " + key + "...");
         if (r.needsTable) {
-            craftSteps.add(() -> {
-                say("Need a crafting table - opening table... (make sure one is nearby)");
-                craftBatch(r, crafts);
-            });
-        } else {
-            craftSteps.add(() -> craftBatch(r, crafts));
-        }
+            craftSteps.add(() -> { say("Need crafting table nearby!"); craftBatch(r, crafts); });
+        } else { craftSteps.add(() -> craftBatch(r, crafts)); }
     }
 
     private static void craftBatch(Recipe r, int remaining) {
         try {
-            if (remaining <= 0) { say("Crafting done."); return; }
+            if (remaining <= 0) { say("Crafting done HYPER!"); return; }
             for (int g = 1; g <= 9; g++) {
                 try { if (!stackAt(g).isEmpty()) click(g, 0, "QUICK_MOVE"); } catch (Throwable ignored) {}
             }
@@ -911,7 +1018,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             Map<Integer, Integer> uses = new HashMap<>();
             for (int i = 0; i < src.length; i++) {
                 src[i] = findSource(r.kinds[i]);
-                if (src[i] < 0) { say("Not enough " + r.kinds[i] + " to craft that."); return; }
+                if (src[i] < 0) { say("Not enough " + r.kinds[i]); return; }
                 uses.merge(src[i], 1, Integer::sum);
             }
             int n = remaining;
@@ -968,7 +1075,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         catch (Throwable t) { say("Inventory click failed: " + t); craftSteps.clear(); }
     }
 
-    // ===== V5.5 CLICK - 100% REFLECTION, NO IMPORT = CANNOT FAIL COMPILE =====
     private static Class<?> clickTypeClass = null;
     private static Class<?> findClickTypeClass() throws Exception {
         if (clickTypeClass != null) return clickTypeClass;
@@ -981,7 +1087,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         for (String n : names) {
             try { clickTypeClass = Class.forName(n); if (clickTypeClass.isEnum()) return clickTypeClass; } catch (Throwable ignored) {}
         }
-        // Last resort: scan gameMode methods for enum param that looks like click type
         try {
             \u004dinecraft mc = \u004dinecraft.getInstance();
             Object gm = getField(mc, "gameMode");
@@ -992,7 +1097,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 }
             }
         } catch (Throwable ignored) {}
-        throw new ClassNotFoundException("ClickType / SlotActionType not found in any mapping");
+        throw new ClassNotFoundException("ClickType / SlotActionType not found");
     }
 
     private static void click(int slot, int button, String type) throws Exception {
@@ -1003,14 +1108,12 @@ public class AiBaritoneMod implements ClientModInitializer {
         Class<?> ct = findClickTypeClass();
         Object clickType = Enum.valueOf((Class) ct, type);
         Object gm = getField(mc, "gameMode");
-        // Find ANY 5-arg method where arg 3 is that enum - works in Yarn, Mojang, Intermediary
         for (Method m : gm.getClass().getMethods()) {
             Class<?>[] t = m.getParameterTypes();
             if (t.length == 5 && t[0] == int.class && t[1] == int.class && t[2] == int.class && t[3] == ct) {
                 m.setAccessible(true); m.invoke(gm, id, slot, button, clickType, p); return;
             }
         }
-        // Fallback names
         try { call(gm, "handleInventoryMouseClick", id, slot, button, clickType, p); return; } catch (Throwable ignored) {}
         try { call(gm, "clickSlot", id, slot, button, clickType, p); return; } catch (Throwable ignored) {}
         throw new NoSuchMethodException("inventory click method not found");
@@ -1027,32 +1130,17 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static boolean handleEating(\u004dinecraft mc) {
         LocalPlayer p = mc.player;
         try {
-            if (eating) {
-                eatTicks--;
-                if (eatTicks <= 0 || p.getFoodData().getFoodLevel() >= 20) stopEating(mc);
-                return true;
-            }
+            if (eating) { eatTicks--; if (eatTicks <= 0) stopEating(mc); return true; }
             if (eatCooldown > 0) { eatCooldown--; return false; }
             if (p.getFoodData().getFoodLevel() > 14) { noFoodWarned = false; return false; }
-            int slot = findFood();
-            if (slot < 0) {
-                if (!noFoodWarned) { say("I'm hungry but I have no food!"); noFoodWarned = true; }
-                eatCooldown = 200; return false;
-            }
-            int hotbar;
-            if (slot >= 36) { hotbar = slot - 36; swapSlot = -1; }
-            else { hotbar = selectedSlot(p); click(slot, hotbar, "SWAP"); swapSlot = slot; swapHotbar = hotbar; }
-            selectSlot(p, hotbar); tryBaritone("pause"); setUseKey(mc, true); eating = true; eatTicks = 45; return true;
-        } catch (Throwable t) {
-            if (!eatErrorShown) { say("Auto-eat error: " + t); eatErrorShown = true; }
-            eatCooldown = 600; eating = false; return false;
-        }
+            // HYPER: auto-eat instantly when hungry, don't wait
+            hyperEat(); eatCooldown = 100; return false;
+        } catch (Throwable t) { return false; }
     }
 
     private static void stopEating(\u004dinecraft mc) {
         try { setUseKey(mc, false); } catch (Throwable ignored) {}
-        try { if (swapSlot >= 0) click(swapSlot, swapHotbar, "SWAP"); } catch (Throwable ignored) {}
-        swapSlot = -1; eating = false; eatCooldown = 40; tryBaritone("resume");
+        swapSlot = -1; eating = false; eatCooldown = 20; tryBaritone("resume");
     }
 
     private static int findFood() throws Exception {
