@@ -36,7 +36,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 /**
- * AI Baritone: type "ai <what you want>" in chat (T). A Gemini AI reads it, then drives
+ * AI Baritone: type anything in chat (T). A Gemini AI reads it, then drives
  * the Baritone mod (through reflection) to actually do it.
  */
 public class AiBaritoneMod implements ClientModInitializer {
@@ -45,7 +45,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         String apiKey = "";
         String model = "gemini-2.5-flash";
         String name = "ai";
-        boolean listenAll = false;
+        boolean listenAll = true;
     }
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -53,36 +53,49 @@ public class AiBaritoneMod implements ClientModInitializer {
             .connectTimeout(Duration.ofSeconds(15)).build();
 
     private static final Set<String> ALLOWED = Set.of(
-            "goto", "mine", "follow", "farm", "explore", "cancel", "stop", "thisway",
-            "tunnel", "goal", "path", "pause", "resume", "eta", "wait");
+            "goto", "goal", "path", "mine", "follow", "farm", "explore", "cancel", "stop",
+            "thisway", "tunnel", "pause", "resume", "eta", "wait", "build", "schematic",
+            "sel", "selection", "click", "blacklist", "invert", "come", "surface", "top",
+            "set", "reset", "proc", "find", "wp", "saveall", "loadall", "version");
 
     private static final String SYSTEM_PROMPT = """
             You are an AI player-assistant living inside Minecraft. You control the human's character
-            by issuing Baritone commands. You answer ONLY with one JSON object, no markdown:
+            by issuing Baritone commands (the same commands the player could type after the # prefix).
+            You answer ONLY with one JSON object, no markdown:
             {"say": "short friendly message to the player", "commands": ["cmd1", "cmd2"]}
 
-            Allowed commands (no # prefix):
+            Commands (write them WITHOUT the # prefix):
               goto <x> <y> <z>        walk to coordinates
               goto <x> <z>            walk to x,z
               goto <block>            walk to the nearest known block, e.g. goto crafting_table
+              goal <x> <y> <z>        set a goal;  path = start walking to the goal
               mine [quantity] <block> [block2 ...]   e.g. mine 10 oak_log   /  mine 5 diamond_ore deepslate_diamond_ore
               follow player <name>    follow a player;  follow players = follow anyone
               farm                    harvest and replant nearby crops
               explore [x z]           explore new chunks
               thisway <blocks>        go in the direction the player is facing
               tunnel                  dig a tunnel forward
+              build <schematic> [x y z]   build a schematic file
+              sel pos1 / sel pos2     select corners (current position);  sel set <block> fills the selection;
+                                      sel cleararea clears it;  sel clear removes the selection
+              blacklist               ignore the block that Baritone is stuck on
+              invert                  walk away from the current goal
+              surface                 go up to the surface
+              set <setting> <value>   change a Baritone setting, e.g. set allowBreak true, set allowPlace true,
+                                      set allowSprint true, set allowParkour true
               pause / resume / eta
               cancel                  stop whatever is happening
               wait <seconds>          pause between steps (handled by the mod)
+            Any other real Baritone command is allowed too, but only use commands you are sure exist.
 
             Rules:
             - Commands run in order; the next one starts when the previous finishes.
             - Use real coordinates and items from GAME STATE. Never invent coordinates.
             - Block ids use minecraft names with underscores (oak_log, iron_ore, deepslate_iron_ore, coal_ore).
             - For ores include the deepslate variant too.
-            - You can only walk, mine, farm, follow and explore. You cannot craft, fight, place blocks or
-              open menus. If asked for something outside that, say so honestly in "say" and do the closest
-              useful thing (for example mine the materials).
+            - You can only do what Baritone can do: walk, mine, farm, follow, explore, build schematics.
+              You cannot craft, fight, eat, open menus or chat. If asked for something outside that,
+              say so honestly in "say" and do the closest useful thing (for example mine the materials).
             - If the player just chats or asks a question, answer in "say" with an empty commands list.
             - Keep "say" under 140 characters.
             """;
@@ -143,10 +156,11 @@ public class AiBaritoneMod implements ClientModInitializer {
         String lower = body.toLowerCase(Locale.ROOT);
 
         if (body.isEmpty() || lower.equals("help")) {
-            say("§eai <anything>§f - tell the AI what to do");
+            say("§eJust type what you want§f - the AI does it with Baritone");
             say("§eai key <GEMINI_KEY>§f - set your Google AI Studio key");
             say("§eai stop§f - cancel everything   §eai clear§f - forget chat history");
-            say("§eai listen on/off§f - AI hears all your chat   §eai model <name>§f");
+            say("§eai listen off§f - chat normally again   §eai listen on§f - AI hears all chat");
+            say("§eai model <name>§f - change Gemini model   §e#command§f - plain Baritone");
             return;
         }
         if (lower.startsWith("key ")) {
@@ -161,10 +175,11 @@ public class AiBaritoneMod implements ClientModInitializer {
             say("§aModel set to " + config.model);
             return;
         }
-        if (lower.startsWith("listen")) {
-            config.listenAll = lower.contains("on");
+        if (lower.equals("listen on") || lower.equals("listen off")) {
+            config.listenAll = lower.endsWith("on");
             saveConfig();
-            say(config.listenAll ? "§aListening to all chat (type 'listen off' to stop)." : "§aOnly answering when you say 'ai ...'.");
+            say(config.listenAll ? "§aListening to all chat (type 'ai listen off' to chat normally)."
+                    : "§aOnly answering when you say 'ai ...'.");
             return;
         }
         if (lower.equals("clear")) {
