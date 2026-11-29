@@ -631,7 +631,7 @@ public class AiBaritoneMod implements ClientModInitializer  {
                  pos=new BlockPos(x,(int)Math.floor(p.getY()),z+1);
                  
             } try {
-                 Object block=BuiltInRegistries.BLOCK.getValue(makeId(mcId(blockId)));
+                 Object block=BuiltInRegistries.BLOCK.getValue((net.minecraft.resources.ResourceLocation)makeId(mcId(blockId)));
                  BlockState state=(BlockState)call(block,"defaultBlockState");
                  mc.level.setBlock(pos,state,3);
                  
@@ -665,7 +665,7 @@ public class AiBaritoneMod implements ClientModInitializer  {
          try {
              Minecraft mc=Minecraft.getInstance();
              LocalPlayer p=mc.player;
-             Object item=BuiltInRegistries.ITEM.getValue(makeId(mcId(blockId)));
+             Object item=BuiltInRegistries.ITEM.getValue((net.minecraft.resources.ResourceLocation)makeId(mcId(blockId)));
              if(item==null) return;
              ItemStack stack=new ItemStack((net.minecraft.world.item.Item)item,1);
              try {
