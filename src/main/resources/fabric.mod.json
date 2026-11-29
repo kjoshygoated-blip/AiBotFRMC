@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "aibaritone",
+  "version": "${version}",
+  "name": "AI Baritone",
+  "description": "Tell an AI what to do in chat and it drives Baritone to do it.",
+  "authors": ["kartikdebest"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.kartik.aibaritone.AiBaritoneMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "recommends": {
+    "baritone": "*"
+  }
+}
