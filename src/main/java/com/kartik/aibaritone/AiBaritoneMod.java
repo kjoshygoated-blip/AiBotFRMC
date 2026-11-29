@@ -38,12 +38,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
-/**
- * AI Baritone: type anything in chat (T). A Gemini AI reads it, then drives
- * the Baritone mod (through reflection) to actually do it. Also crafts simple
- * recipes, eats by itself, and stops if your health gets low.
- * V4 SMART - Auto fixes model errors, auto fallback, auto retry!
- */
 public class AiBaritoneMod implements ClientModInitializer {
 
     static class Config {
@@ -57,7 +51,6 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(15)).build();
 
-    // SMART FALLBACK MODELS - if one is busy/dead, it tries the next one automatically!
     private static final List<String> FALLBACK_MODELS = List.of(
             "gemini-3.8-flash",
             "gemini-2.0-flash",
@@ -128,7 +121,6 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static volatile boolean busy = false;
     private static int cooldown = 0;
 
-    // eating state
     private static boolean eating = false;
     private static int eatTicks = 0;
     private static int eatCooldown = 0;
@@ -137,16 +129,12 @@ public class AiBaritoneMod implements ClientModInitializer {
     private static int swapSlot = -1;
     private static int swapHotbar = 0;
 
-    // safety state
     private static boolean lowHealthLatched = false;
-
-    // ---------------------------------------------------------------- recipes (2x2 only)
 
     private static final class Recipe {
         final int out;
         final int[] slots;
         final String[] kinds;
-
         Recipe(int out, int[] slots, String... kinds) {
             this.out = out;
             this.slots = slots;
@@ -172,9 +160,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         configPath = FabricLoader.getInstance().getConfigDir().resolve("aibaritone.json");
         loadConfig();
         fixOldModel();
-
         ClientSendMessageEvents.ALLOW_CHAT.register(AiBaritoneMod::handleChat);
-
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) {
                 queue.clear();
@@ -199,8 +185,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         });
     }
 
-    // ---------------------------------------------------------------- SMART MODEL FIX
-
     private static void fixOldModel() {
         if (config.model == null || config.model.isBlank()) {
             config.model = "gemini-3.8-flash";
@@ -208,11 +192,9 @@ public class AiBaritoneMod implements ClientModInitializer {
             return;
         }
         String m = config.model.trim();
-        // Auto-fix dead models from old saves!
         if (m.equals("gemini-2.5-flash") || m.equals("models/gemini-2.5-flash") || m.contains("2.5-flash")) {
             config.model = "gemini-3.8-flash";
             saveConfig();
-            System.out.println("[AI Baritone] Auto-fixed old model 2.5-flash -> 3.8-flash");
         }
         if (m.startsWith("models/")) {
             config.model = m.replace("models/", "");
@@ -220,92 +202,84 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
     }
 
-    // ---------------------------------------------------------------- chat
-
-    /** Returns true to let the message go to the server, false to swallow it. */
     private static boolean handleChat(String message) {
         String msg = message.trim();
-        if (msg.startsWith("#")) return true; // Baritone's own commands, leave alone
-
+        if (msg.startsWith("#")) return true;
         String lower = msg.toLowerCase(Locale.ROOT);
         String n = config.name.toLowerCase(Locale.ROOT);
         boolean addressed = lower.equals(n) || lower.startsWith(n + " ") || lower.startsWith(n + ",")
                 || lower.startsWith(n + ":") || lower.startsWith("@" + n);
         if (!addressed && !config.listenAll) return true;
-
         String body = msg;
         if (addressed) {
             body = msg.startsWith("@") ? msg.substring(1) : msg;
             body = body.substring(n.length()).replaceFirst("^[\\s,:]+", "").trim();
         }
         handleBody(body);
-        return false; // never sent to the server (keeps your API key private too)
+        return false;
     }
 
     private static void handleBody(String body) {
         String lower = body.toLowerCase(Locale.ROOT);
-
         if (body.isEmpty() || lower.equals("help")) {
-            say("§eJust type what you want§f - the AI does it with Baritone, crafts, and eats");
-            say("§eai key <GEMINI_KEY>§f - set your Google AI Studio key");
-            say("§eai stop§f - cancel everything   §eai clear§f - forget chat history");
-            say("§eai listen off§f - chat normally again   §eai listen on§f - AI hears all chat");
-            say("§eai model <name>§f - change Gemini model   §e#command§f - plain Baritone");
+            say("Just type what you want - the AI does it with Baritone, crafts, and eats");
+            say("ai key <GEMINI_KEY> - set your Google AI Studio key");
+            say("ai stop - cancel everything   ai clear - forget chat history");
+            say("ai listen off - chat normally again   ai listen on - AI hears all chat");
+            say("ai model <name> - change Gemini model   #command - plain Baritone");
             return;
         }
         if (lower.startsWith("key ")) {
             config.apiKey = body.substring(4).trim();
             saveConfig();
-            say("§aAPI key saved.");
+            say("API key saved.");
             return;
         }
         if (lower.startsWith("model ")) {
             config.model = body.substring(6).trim();
             saveConfig();
-            say("§aModel set to " + config.model);
+            say("Model set to " + config.model);
             return;
         }
         if (lower.equals("listen on") || lower.equals("listen off")) {
             config.listenAll = lower.endsWith("on");
             saveConfig();
-            say(config.listenAll ? "§aListening to all chat (type 'ai listen off' to chat normally)."
-                    : "§aOnly answering when you say 'ai ...'.");
+            say(config.listenAll ? "Listening to all chat (type 'ai listen off' to chat normally)."
+                    : "Only answering when you say 'ai ...'.");
             return;
         }
         if (lower.equals("clear")) {
             history.clear();
-            say("§aMemory cleared.");
+            say("Memory cleared.");
             return;
         }
         if (lower.equals("stop") || lower.equals("cancel")) {
             queue.clear();
             craftSteps.clear();
             runBaritone("cancel");
-            say("§cStopped.");
+            say("Stopped.");
             return;
         }
         ask(body);
     }
 
-    // ---------------------------------------------------------------- AI
-
     private static void ask(String userText) {
         if (config.apiKey == null || config.apiKey.isBlank()) {
-            say("§cNo API key yet. Type: ai key YOUR_GOOGLE_AI_STUDIO_KEY");
+            say("No API key yet. Type: ai key YOUR_GOOGLE_AI_STUDIO_KEY");
             return;
         }
         if (busy) {
-            say("§7Still thinking about the last thing...");
+            say("Still thinking about the last thing...");
             return;
         }
         final String state = buildGameState();
         busy = true;
-        say("§7thinking...");
+        say("thinking...");
         Thread t = new Thread(() -> {
             try {
                 callGeminiSmart(userText, state);
             } catch (Exception e) {
-                say("§cAI error: " + e.getMessage());
+                say("AI error: " + e.getMessage());
             } finally {
                 busy = false;
             }
@@ -315,57 +289,49 @@ public class AiBaritoneMod implements ClientModInitializer {
     }
 
     private static void callGeminiSmart(String userText, String state) throws Exception {
-        // Build list: try current model first, then fallbacks
         List<String> toTry = new ArrayList<>();
         if (config.model != null && !config.model.isBlank()) toTry.add(config.model);
         for (String f : FALLBACK_MODELS) {
             if (!toTry.contains(f)) toTry.add(f);
         }
-
         String lastError = "";
         for (String model : toTry) {
             try {
                 boolean ok = tryOneModel(model, userText, state);
                 if (ok) {
-                    // If we had to switch, save the working model!
                     if (!model.equals(config.model)) {
                         config.model = model;
                         saveConfig();
-                        say("§aAuto-switched to working model: " + model);
+                        say("Auto-switched to working model: " + model);
                     }
                     return;
                 }
             } catch (Exception e) {
                 lastError = e.getMessage();
-                // If high demand / busy, wait 2 sec and try next model
                 try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
                 continue;
             }
         }
-        say("§cAll models busy right now. Wait 30 sec and try again! Last error: " + lastError);
+        say("All models busy right now. Wait 30 sec and try again! Last error: " + lastError);
     }
 
     private static boolean tryOneModel(String model, String userText, String state) throws Exception {
         JsonObject root = new JsonObject();
-
         JsonObject sys = new JsonObject();
         JsonArray sysParts = new JsonArray();
         sysParts.add(textPart(SYSTEM_PROMPT));
         sys.add("parts", sysParts);
         root.add("systemInstruction", sys);
-
         JsonArray contents = new JsonArray();
         synchronized (history) {
             for (JsonObject h : history) contents.add(h);
         }
         contents.add(content("user", "GAME STATE:\n" + state + "\n\nPLAYER SAYS: " + userText));
         root.add("contents", contents);
-
         JsonObject gen = new JsonObject();
         gen.addProperty("responseMimeType", "application/json");
         gen.addProperty("temperature", 0.4);
         root.add("generationConfig", gen);
-
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/"
                         + model + ":generateContent"))
@@ -374,30 +340,25 @@ public class AiBaritoneMod implements ClientModInitializer {
                 .header("x-goog-api-key", config.apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(root)))
                 .build();
-
         HttpResponse<String> res = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
         JsonObject body = JsonParser.parseString(res.body()).getAsJsonObject();
-
         if (res.statusCode() != 200) {
             String err = body.has("error") ? body.getAsJsonObject("error").get("message").getAsString()
                     : ("HTTP " + res.statusCode());
             String low = err.toLowerCase(Locale.ROOT);
-            // These are auto-fixable - try next model, don't show scary red error!
             if (low.contains("no longer available") || low.contains("not found") || low.contains("high demand")
                     || low.contains("overloaded") || low.contains("quota") || low.contains("429")
                     || low.contains("resource has been exhausted")) {
                 System.out.println("[AI Baritone] Model " + model + " failed (" + err + "), trying next...");
                 return false;
             }
-            say("§cGemini said: " + err);
-            return true; // Don't try others for real errors like bad API key
+            say("Gemini said: " + err);
+            return true;
         }
-
         String text = body.getAsJsonArray("candidates").get(0).getAsJsonObject()
                 .getAsJsonObject("content").getAsJsonArray("parts").get(0).getAsJsonObject()
                 .get("text").getAsString().trim();
         text = text.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "");
-
         JsonObject plan = JsonParser.parseString(text).getAsJsonObject();
         String say = plan.has("say") ? plan.get("say").getAsString() : "";
         List<String> cmds = new ArrayList<>();
@@ -408,18 +369,15 @@ public class AiBaritoneMod implements ClientModInitializer {
                 if (c.isEmpty()) continue;
                 String first = c.split("\\s+")[0].toLowerCase(Locale.ROOT);
                 if (ALLOWED.contains(first)) cmds.add(c);
-                else say("§7(skipped unsupported command: " + first + ")");
+                else say("(skipped unsupported command: " + first + ")");
             }
         }
-
         synchronized (history) {
             history.add(content("user", userText));
             history.add(content("model", text));
             while (history.size() > 12) history.remove(0);
         }
-
         if (!say.isBlank()) say(say);
-
         if (!cmds.isEmpty()) {
             Minecraft.getInstance().execute(() -> {
                 queue.clear();
@@ -447,8 +405,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         return c;
     }
 
-    // ---------------------------------------------------------------- game state
-
     private static String buildGameState() {
         final String[] out = {"(not in a world)"};
         Minecraft mc = Minecraft.getInstance();
@@ -464,7 +420,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 sb.append("Dimension: ").append(p.level().dimension()).append('\n');
                 sb.append("Health: ").append((int) p.getHealth())
                         .append("  Hunger: ").append(p.getFoodData().getFoodLevel()).append('\n');
-
                 TreeMap<String, Integer> inv = new TreeMap<>();
                 for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                     ItemStack s = p.getInventory().getItem(i);
@@ -473,7 +428,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                     inv.merge(id, s.getCount(), Integer::sum);
                 }
                 sb.append("Inventory: ").append(inv.isEmpty() ? "empty" : inv.toString()).append('\n');
-
                 if (mc.level != null) {
                     List<String> others = new ArrayList<>();
                     for (var other : mc.level.players()) {
@@ -513,8 +467,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         return out[0];
     }
 
-    // ---------------------------------------------------------------- queue + Baritone
-
     private static void runNext() {
         String c = queue.poll();
         if (c == null) return;
@@ -543,7 +495,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             cooldown = 0;
             return;
         }
-        say("§8> " + c);
+        say("> " + c);
         runBaritone(c);
         cooldown = 20;
     }
@@ -555,10 +507,10 @@ public class AiBaritoneMod implements ClientModInitializer {
             call(cm, "execute", command);
         } catch (ClassNotFoundException e) {
             queue.clear();
-            say("§cBaritone is not installed! Put a Baritone jar for your Minecraft version in your mods folder.");
+            say("Baritone is not installed! Put a Baritone jar for your Minecraft version in your mods folder.");
         } catch (Throwable t) {
             Throwable c = (t instanceof InvocationTargetException && t.getCause() != null) ? t.getCause() : t;
-            say("§cBaritone error: " + c);
+            say("Baritone error: " + c);
         }
     }
 
@@ -590,8 +542,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         return call(provider, "getPrimaryBaritone");
     }
 
-    // ---------------------------------------------------------------- crafting (2x2 inventory grid)
-
     private static String normalizeItem(String raw) {
         String s = raw.toLowerCase(Locale.ROOT).replace("minecraft:", "").trim();
         if (s.endsWith("planks") || s.endsWith("plank")) return "planks";
@@ -605,18 +555,18 @@ public class AiBaritoneMod implements ClientModInitializer {
         String key = normalizeItem(name);
         Recipe r = RECIPES.get(key);
         if (r == null) {
-            say("§cI can only craft: planks, sticks, crafting_table, torch (the 2x2 recipes).");
+            say("I can only craft: planks, sticks, crafting_table, torch (the 2x2 recipes).");
             return;
         }
         int crafts = (int) Math.ceil(Math.max(1, count) / (double) r.out);
-        say("§7Crafting " + count + " " + key + "...");
+        say("Crafting " + count + " " + key + "...");
         craftSteps.add(() -> craftBatch(r, crafts));
     }
 
     private static void craftBatch(Recipe r, int remaining) {
         try {
             if (remaining <= 0) {
-                say("§aCrafting done.");
+                say("Crafting done.");
                 return;
             }
             for (int g = 1; g <= 4; g++) {
@@ -627,7 +577,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             for (int i = 0; i < src.length; i++) {
                 src[i] = findSource(r.kinds[i]);
                 if (src[i] < 0) {
-                    say("§cNot enough " + r.kinds[i] + " to craft that.");
+                    say("Not enough " + r.kinds[i] + " to craft that.");
                     return;
                 }
                 uses.merge(src[i], 1, Integer::sum);
@@ -637,7 +587,7 @@ public class AiBaritoneMod implements ClientModInitializer {
                 n = Math.min(n, stackAt(e.getKey()).getCount() / e.getValue());
             }
             if (n <= 0) {
-                say("§cNot enough items to craft that.");
+                say("Not enough items to craft that.");
                 return;
             }
             final int batch = n;
@@ -653,7 +603,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             craftSteps.add(() -> safeClick(0, 0, "QUICK_MOVE"));
             craftSteps.add(() -> craftBatch(r, remaining - batch));
         } catch (Throwable t) {
-            say("§cCrafting error: " + t);
+            say("Crafting error: " + t);
             craftSteps.clear();
         }
     }
@@ -697,7 +647,7 @@ public class AiBaritoneMod implements ClientModInitializer {
         try {
             click(slot, button, type);
         } catch (Throwable t) {
-            say("§cInventory click failed: " + t);
+            say("Inventory click failed: " + t);
             craftSteps.clear();
         }
     }
@@ -723,8 +673,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         throw new NoSuchMethodException("inventory click method");
     }
 
-    // ---------------------------------------------------------------- eating + safety
-
     private static void safetyCheck(LocalPlayer p) {
         float hp = p.getHealth();
         if (hp <= 6 && !lowHealthLatched) {
@@ -732,7 +680,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             queue.clear();
             craftSteps.clear();
             tryBaritone("cancel");
-            say("§cLow health (" + (int) hp + ")! I stopped what I was doing.");
+            say("Low health (" + (int) hp + ")! I stopped what I was doing.");
         } else if (hp >= 14) {
             lowHealthLatched = false;
         }
@@ -757,7 +705,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             int slot = findFood();
             if (slot < 0) {
                 if (!noFoodWarned) {
-                    say("§cI'm hungry but I have no food!");
+                    say("I'm hungry but I have no food!");
                     noFoodWarned = true;
                 }
                 eatCooldown = 200;
@@ -781,7 +729,7 @@ public class AiBaritoneMod implements ClientModInitializer {
             return true;
         } catch (Throwable t) {
             if (!eatErrorShown) {
-                say("§cAuto-eat error: " + t);
+                say("Auto-eat error: " + t);
                 eatErrorShown = true;
             }
             eatCooldown = 600;
@@ -846,8 +794,6 @@ public class AiBaritoneMod implements ClientModInitializer {
         call(key, "setDown", down);
     }
 
-    // ---------------------------------------------------------------- reflection helpers
-
     private static boolean accepts(Class<?> t, Object a) {
         if (a == null) return !t.isPrimitive();
         if (t.isPrimitive()) {
@@ -893,13 +839,11 @@ public class AiBaritoneMod implements ClientModInitializer {
         return findField(o, name).get(o);
     }
 
-    // ---------------------------------------------------------------- helpers
-
     private static void say(String msg) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
             if (mc.player == null) return;
-            Component text = Component.literal("§b[AI] §f" + msg);
+            Component text = Component.literal("[AI] " + msg);
             try {
                 call(mc.player, "sendSystemMessage", text);
             } catch (Throwable t) {
