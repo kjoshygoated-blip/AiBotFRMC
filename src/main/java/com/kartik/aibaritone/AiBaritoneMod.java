@@ -14,6 +14,7 @@ import net.\u006dinecraft.client.\u004dinecraft;
 import net.\u006dinecraft.client.player.LocalPlayer;
 import net.\u006dinecraft.core.registries.BuiltInRegistries;
 import net.\u006dinecraft.network.chat.Component;
+import net.\u006dinecraft.screen.slot.SlotActionType;
 import net.\u006dinecraft.world.item.ItemStack;
 
 import java.lang.reflect.Field;
@@ -74,7 +75,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             You are an AI player living inside the game. You ARE the player. You do EVERYTHING a human can do.
             You answer ONLY with one JSON object, no markdown:
             {"say": "short friendly message", "commands": ["cmd1", "cmd2"]}
-
             HUMAN COMMANDS (write WITHOUT # prefix):
               BUILD - NO SCHEMATIC NEEDED! The mod places real blocks from inventory:
               buildhouse              Build a full house: floor, walls, roof, door - REAL blocks!
@@ -87,12 +87,10 @@ public class AiBaritoneMod implements ClientModInitializer {
               buildroof               build a roof over you
               buildfloor              build a floor under you
               builddoor               build a door in front of you
-
               FIGHT LIKE A HUMAN:
               kill <mob>              hunt + kill, e.g. kill zombie / kill skeleton / kill enderman / kill cow / kill pig
               attack                  attack nearest hostile mob non-stop
               defend                  fight anything hitting you
-
               MAKE / CRAFT / SMELT LIKE A HUMAN:
               craft <item> [count]    craft ANYTHING: planks, sticks, crafting_table, torch, furnace, chest
               make <item>             same as craft
@@ -100,7 +98,6 @@ public class AiBaritoneMod implements ClientModInitializer {
               crafttool <item>        craft tools: wooden_pickaxe, stone_pickaxe, iron_pickaxe, diamond_sword, bow, bucket, shield
               smelt <item>            smelt in furnace: smelt iron_ore / smelt gold_ore / smelt sand / smelt cobblestone
               cook <food>             cook food in furnace: cook beef / cook porkchop / cook chicken
-
               HUMAN ACTIONS:
               mine [qty] <block>      mine blocks: mine 10 oak_log / mine 64 cobblestone / mine 5 diamond_ore
               dig <block>             dig like a human
@@ -120,7 +117,6 @@ public class AiBaritoneMod implements ClientModInitializer {
               milk                    milk nearest cow
               trade                   trade with nearest villager
               enchant                 enchant with table nearby
-
               MOVE:
               goto <x> <y> <z> / goto <x> <z> / goto <block>
               follow player <name>    follow a player
@@ -130,7 +126,6 @@ public class AiBaritoneMod implements ClientModInitializer {
               tunnel                  dig tunnel forward
               surface                 go to surface
               wait <seconds>
-
             Rules:
             - NEVER ask for schematic. buildhouse uses REAL blocks from inventory.
             - To build house: need planks/cobblestone in inventory. If not enough, first mine logs, craft planks.
@@ -512,12 +507,10 @@ public class AiBaritoneMod implements ClientModInitializer {
         }
         say("Building REAL house with " + block + "! No schematic! Just placing blocks like you do!");
         List<String> steps = new ArrayList<>();
-        // Floor 7x6
         for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
             steps.add("goto " + (x + dx) + " " + (y + 1) + " " + (z + dz));
             steps.add("place " + block);
         }
-        // Walls 3 high - leave door gap at front middle
         for (int h = 1; h <= 3; h++) {
             for (int dx = 0; dx < 7; dx++) {
                 for (int dz = 0; dz < 6; dz++) {
@@ -529,7 +522,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 }
             }
         }
-        // Roof
         for (int dx = 0; dx < 7; dx++) for (int dz = 0; dz < 6; dz++) {
             steps.add("goto " + (x + dx) + " " + (y + 4) + " " + (z + dz));
             steps.add("place " + block);
@@ -554,7 +546,6 @@ public class AiBaritoneMod implements ClientModInitializer {
             if (planks >= 20) return "oak_planks";
             if (cobble >= 20) return "cobblestone";
             if (dirt >= 20) return "dirt";
-            // try any planks type
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 ItemStack s = p.getInventory().getItem(i); if (s.isEmpty()) continue;
                 if (idOf(s).endsWith("_planks")) return idOf(s);
@@ -819,7 +810,6 @@ public class AiBaritoneMod implements ClientModInitializer {
                 ItemStack s = p.getInventory().getItem(i);
                 if (!s.isEmpty() && idOf(s).contains(block)) { selectSlot(p, i); break; }
             }
-            // also check if block name is like oak_planks but inventory has it with full name
             setUseKey(mc, true);
             craftSteps.add(() -> { try { setUseKey(\u004dinecraft.getInstance(), false); } catch (Throwable ignored) {} });
         } catch (Throwable t) { say("Place failed: " + t.getMessage()); }
@@ -952,24 +942,15 @@ public class AiBaritoneMod implements ClientModInitializer {
         catch (Throwable t) { say("Inventory click failed: " + t); craftSteps.clear(); }
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    // ===== FIXED CLICK - USES REAL YARN SlotActionType, NO Class.forName =====
     private static void click(int slot, int button, String type) throws Exception {
         \u004dinecraft mc = \u004dinecraft.getInstance();
         LocalPlayer p = mc.player;
-        Object gm = getField(mc, "gameMode");
+        if (mc.interactionManager == null) throw new IllegalStateException("no interactionManager");
         Object menu = getField(p, "inventoryMenu");
         int id = (Integer) getField(menu, "containerId");
-        Class<?> ct;
-        try { ct = Class.forName("net.\u006dinecraft.screen.slot.SlotActionType"); }
-        catch (ClassNotFoundException e) { ct = Class.forName("net.\u006dinecraft.world.inventory.ClickType"); }
-        Object clickType = Enum.valueOf((Class) ct, type);
-        for (Method m : gm.getClass().getMethods()) {
-            Class<?>[] t = m.getParameterTypes();
-            if (t.length == 5 && t[0] == int.class && t[1] == int.class && t[2] == int.class && t[3] == ct && t[4].isInstance(p)) {
-                m.setAccessible(true); m.invoke(gm, id, slot, button, clickType, p); return;
-            }
-        }
-        throw new NoSuchMethodException("inventory click method");
+        SlotActionType action = SlotActionType.valueOf(type);
+        mc.interactionManager.clickSlot(id, slot, button, action, p);
     }
 
     private static void safetyCheck(LocalPlayer p) {
